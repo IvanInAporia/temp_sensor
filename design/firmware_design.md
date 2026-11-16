@@ -322,7 +322,7 @@ r=pin c=17 w=3 u=0 m=02 s=0
 | `c` | cycles run (5 min each), i.e. how long the device kept going |
 | `w` | report windows that did not deliver (pairing windows don't count) |
 | `u` | of those, how many found the module unpaired |
-| `m` | the module's Wi-Fi state as the last of them closed: `02` no router, `03` router but no cloud, `04` cloud but not confirmed, `00`/`01`/`06` pairing, `05` low power with no network, `ff` never spoke |
+| `m` | the module's Wi-Fi state as the last of them closed: `02` no router, `03` router but no cloud, `04` cloud but not confirmed, `00`/`01`/`06` pairing, `05` low power with no network, `fe` sent frames but no state, `ff` sent nothing readable |
 | `s` | cycles whose sensor read failed |
 | `p` | only after the button opened a pairing window: how many did, how the last one went, and how many reset commands it sent (below) |
 

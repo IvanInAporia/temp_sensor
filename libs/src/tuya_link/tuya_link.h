@@ -93,9 +93,23 @@ bool Tuya_IsCloudConnected(void);
  */
 bool Tuya_IsUnpaired(void);
 
+/* Tuya_WifiState's answer for a module that has sent frames since Tuya_PowerOn
+ * -- it booted and speaks the protocol -- but has not said where its network
+ * stands. Not one of the SDK's states, which leave 0xFE unused. */
+#define TUYA_WIFI_STATE_SPOKE 0xFEu
+
 /* The Wi-Fi state the module last reported, as the SDK numbers it (wifi.h:
  * 0x02 no router, 0x03 router, 0x04 cloud, 0x00/0x01/0x06 pairing, 0x05 low
- * power with no network), or 0xFF if it has said nothing since Tuya_PowerOn.
+ * power with no network). With no state reported since Tuya_PowerOn, what
+ * came instead: TUYA_WIFI_STATE_SPOKE if the module sent frames, 0xFF if it
+ * sent nothing the SDK could read.
+ *
+ * Those two are worth telling apart. A module that never got a frame through
+ * is a question for its supply, its boot or the UART; one that went through
+ * its start-up exchange and then said nothing about its network points at the
+ * network. The kitchen board's failed windows in November 2026 (DP 104 m=ff,
+ * before this distinction existed) could have been either.
+ *
  * Still readable after Tuya_PowerOff, which is when the diagnostic record
  * (diag_record.h) wants it.
  */
@@ -208,3 +222,9 @@ bool Tuya_ReportConfirmed(void);
  * by the SDK (get_upload_syn_result in ../../../tuya/protocol.c), from inside
  * Tuya_Service(). */
 void Tuya_OnSyncResult(uint8_t result);
+
+/* The module has sent a frame that passed its checksum -- any frame, a
+ * heartbeat as much as a state report. Called by the SDK (data_handle in
+ * ../../../tuya/system.c) for every one, from inside Tuya_Service(). What
+ * Tuya_WifiState needs to tell a module that talked from one that did not. */
+void Tuya_OnFrame(void);

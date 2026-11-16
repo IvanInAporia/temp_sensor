@@ -135,7 +135,19 @@ protected:
     }
 
     // The module is dead: unpowered, unflashed, or the UART is miswired.
-    void ModuleNeverAnswers() { tuyaSdkMockSetWifiState(WIFI_SATE_UNKNOW); }
+    void ModuleNeverAnswers()
+    {
+        tuyaSdkMockSetHeartbeats(false);
+        tuyaSdkMockSetWifiState(WIFI_SATE_UNKNOW);
+    }
+
+    // The module boots and talks -- heartbeats, the start-up exchange -- but
+    // never says where its network stands.
+    void ModuleTalksButNeverSaysItsState()
+    {
+        tuyaSdkMockSetHeartbeats(true);
+        tuyaSdkMockSetWifiState(WIFI_SATE_UNKNOW);
+    }
 
     // The module boots waiting to be paired: it never was, or it was removed
     // in the app. AP_STATE is what the simulator capture shows.
@@ -1906,6 +1918,36 @@ TEST_F(TempSensorMainTest, TheDiagnosticDpSaysWhatHappenedSinceTheLastReport)
          [this] { SettleAt(234); ModuleNeverAnswers(); StageReading(280, 55u); RunCycles(2); },
          [this] { ModuleReachesCloud(); RunCycles(1); },
          "r=- c=5 w=1 u=0 m=ff s=0"},
+
+        // The kitchen's failed windows in November 2026 read m=ff when this
+        // could not be told apart from the one above.
+        {"a module that talked but never said where its network stood",
+         [this] { SettleAt(234); ModuleTalksButNeverSaysItsState(); StageReading(280, 55u); RunCycles(2); },
+         [this] { ModuleReachesCloud(); RunCycles(1); },
+         "r=- c=5 w=1 u=0 m=fe s=0"},
+
+        {"a module that talked in one window and was silent in the next: the last one stands",
+         [this] {
+             SettleAt(234);
+             ModuleTalksButNeverSaysItsState();
+             StageReading(280, 55u);
+             RunCycles(2);
+             ModuleNeverAnswers();
+             RunCycles(1);
+         },
+         [this] { ModuleReachesCloud(); RunCycles(1); },
+         "r=- c=6 w=2 u=0 m=ff s=0"},
+
+        {"a module that talked, then said it had no router: the state stands",
+         [this] {
+             SettleAt(234);
+             tuyaSdkMockSetHeartbeats(true);
+             ModuleBootsButNeverConnects();
+             StageReading(280, 55u);
+             RunCycles(2);
+         },
+         [this] { ModuleReachesCloud(); RunCycles(1); },
+         "r=- c=5 w=1 u=0 m=02 s=0"},
 
         {"a pairing window nobody finished: not a failed window, but told",
          [this] {

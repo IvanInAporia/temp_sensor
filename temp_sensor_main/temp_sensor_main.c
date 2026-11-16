@@ -132,8 +132,8 @@ typedef enum {
      * at all. A pairing window that got through ends here too. */
     WINDOW_DELIVERED,
 
-    /* It did not: the module never spoke, never reached the cloud, or the
-     * cloud refused or never confirmed the report. */
+    /* It did not: the module never came alive, never reached the cloud, or
+     * the cloud refused or never confirmed the report. */
     WINDOW_FAILED,
 
     /* The module said it is waiting to be paired, so there was nothing to

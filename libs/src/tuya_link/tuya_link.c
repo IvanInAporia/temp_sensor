@@ -53,6 +53,9 @@ static bool    ack_refused;
  * on every Tuya_Service pass: see Tuya_PairingEntered. */
 static bool pairing_entered;
 
+/* The module has sent a frame since Tuya_PowerOn: see Tuya_WifiState. */
+static bool frame_heard;
+
 /* DP 101 goes out only below this. Above it the boost still has plenty of
  * margin, and the DP would only add noise to the app's history. */
 #define BATTERY_MIN_REPORT_BELOW_MV 1000u
@@ -126,10 +129,11 @@ void Tuya_PowerOn(void)
      * booting. */
     wifi_protocol_init();
 
-    /* No answer from an earlier window counts in this one. */
+    /* No answer from an earlier window counts in this one, and no frame. */
     acks_expected = 0u;
     acks_received = 0u;
     ack_refused   = false;
+    frame_heard   = false;
 
     /* Armed last, so nothing can land in the ring between the reset above and
      * the receiver being ready for it. The module's own boot takes tens of
@@ -226,7 +230,19 @@ bool Tuya_IsUnpaired(void)
 
 uint8_t Tuya_WifiState(void)
 {
-    return mcu_get_wifi_work_state();
+    uint8_t state = mcu_get_wifi_work_state();
+
+    if ((state == WIFI_SATE_UNKNOW) && frame_heard)
+    {
+        return TUYA_WIFI_STATE_SPOKE;
+    }
+
+    return state;
+}
+
+void Tuya_OnFrame(void)
+{
+    frame_heard = true;
 }
 
 void Tuya_StartPairing(void)

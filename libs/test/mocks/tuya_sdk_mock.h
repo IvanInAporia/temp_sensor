@@ -37,6 +37,17 @@ void tuyaSdkMockSetWifiState(uint8_t state);
  */
 void tuyaSdkMockSetWifiStateAfter(int calls, uint8_t state);
 
+/* Whether the module sends heartbeats from now on: a frame on every
+ * wifi_uart_service() pass, in every window, whatever its scripted state does.
+ * Off after tuyaSdkMockReset.
+ *
+ * Every state the mock delivers, and every answer, reaches the glue as a frame
+ * too (Tuya_OnFrame), as on the target. Heartbeats are for the one module
+ * that needs more: on with no state scheduled, it boots and talks but never
+ * says where its network stands.
+ */
+void tuyaSdkMockSetHeartbeats(bool on);
+
 int tuyaSdkMockServiceCalls(void);
 int tuyaSdkMockProtocolInitCalls(void);
 

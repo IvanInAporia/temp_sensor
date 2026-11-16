@@ -44,6 +44,9 @@ static int service_calls;
 static int protocol_init_calls;
 static int reset_wifi_calls;
 
+/* A frame on every wifi_uart_service() pass: see tuyaSdkMockSetHeartbeats. */
+static bool heartbeats;
+
 /* How long a module that takes the reset command takes to say it is pairing. */
 #define PAIRING_CALLS 3
 
@@ -79,6 +82,7 @@ void tuyaSdkMockReset(void)
     service_calls       = 0;
     protocol_init_calls = 0;
     reset_wifi_calls    = 0;
+    heartbeats          = false;
 
     reset_answer     = TUYA_MOCK_RESET_PAIRS;
     resets_to_lose   = 0;
@@ -113,6 +117,11 @@ void tuyaSdkMockSetResetAnswer(TuyaSdkMockResetAnswer answer)
 void tuyaSdkMockLoseResets(int count)
 {
     resets_to_lose = count;
+}
+
+void tuyaSdkMockSetHeartbeats(bool on)
+{
+    heartbeats = on;
 }
 
 void tuyaSdkMockSetWifiState(uint8_t state)
@@ -168,10 +177,18 @@ void wifi_uart_service(void)
 {
     service_calls++;
 
+    /* Everything below that the module says is a frame, and on the target
+     * data_handle (system.c) tells the glue of each one before acting on it. */
+    if (heartbeats)
+    {
+        Tuya_OnFrame();
+    }
+
     if (reset_answer_due)
     {
         reset_answer_due = false;
         reset_flag       = RESET_WIFI_SUCCESS;
+        Tuya_OnFrame();
     }
 
     /* Ahead of the scripted boot, which is timed from this moment: whatever it
@@ -180,12 +197,19 @@ void wifi_uart_service(void)
     {
         pairing_due = false;
         wifi_state  = AP_STATE;
+        Tuya_OnFrame();
     }
 
     if (schedule_armed && ((service_calls - schedule_base) >= schedule_calls))
     {
         wifi_state     = schedule_state;
         schedule_armed = false;
+
+        /* A schedule of "unknown" is a module that never says anything. */
+        if (schedule_state != WIFI_SATE_UNKNOW)
+        {
+            Tuya_OnFrame();
+        }
     }
 
     /* One answer per pass, as the real one parses one 0x23 frame per answer.
@@ -194,6 +218,7 @@ void wifi_uart_service(void)
     if ((sync_pending > 0) && (sync_answer != TUYA_MOCK_SYNC_SILENT))
     {
         sync_pending--;
+        Tuya_OnFrame();
         Tuya_OnSyncResult((sync_answer == TUYA_MOCK_SYNC_TAKEN) ? 1u : 0u);
     }
 }

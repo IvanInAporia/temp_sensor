@@ -23,6 +23,10 @@ Tuya is not responsible for the functional results of the MCU.
 #include "protocol.h"
 #include "wifi.h"
 
+/* PORTED: for the one call out of this vendor file, Tuya_OnFrame in
+   data_handle. */
+#include "tuya_link.h"
+
 extern const DOWNLOAD_CMD_S download_cmd[];
 
 /**
@@ -461,7 +465,13 @@ void data_handle(u16 offset) {
 #endif
 
     TUYA_UNUSED(data_bytes);
-    
+
+    /* PORTED: every frame that gets here has passed its checksum, so the
+       module is up and speaking the protocol -- whether or not it ever reports
+       a Wi-Fi state, which is what DP 104 needs to tell apart (Tuya_WifiState,
+       libs/src/tuya_link/tuya_link.h). */
+    Tuya_OnFrame();
+
     switch (cmd_type) {
         case HEAT_BEAT_CMD:  // Heartbeat packet
             heat_beat_check();

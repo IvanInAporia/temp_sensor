@@ -77,6 +77,8 @@ TEST(DiagRecordTest, FormatsEachFieldAsTheCloudLogShowsIt)
         {{kReported,           25,    3,      0,      0x03,  0},     "r=- c=25 w=3 u=0 m=03 s=0"},
         {{kReported,           30,    1,      1,      0x06,  0},     "r=- c=30 w=1 u=1 m=06 s=0"},
         {{kReported,           9,     0,      0,      kNone, 9},     "r=- c=9 w=0 u=0 m=ff s=9"},
+        // spoke, but never said its Wi-Fi state (TUYA_WIFI_STATE_SPOKE)
+        {{kReported,           4,     1,      0,      0xFE,  0},     "r=- c=4 w=1 u=0 m=fe s=0"},
         {{0x7E,                0,     0,      0,      0xAB,  0},     "r=? c=0 w=0 u=0 m=ab s=0"},
         // the longest it gets
         {{BSP_Reset_PowerOn,   65535, 255,    255,    kNone, 65535}, "r=por c=65535 w=255 u=255 m=ff s=65535"},

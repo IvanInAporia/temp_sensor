@@ -20,8 +20,9 @@
 //   m  the module's Wi-Fi state as the last of them closed, in hex: 02 no
 //      router, 03 router but no cloud, 04 cloud but the report was not
 //      confirmed, 00/01/06 pairing, 05 low power with no network (it offered
-//      pairing for three minutes and nobody took it up), ff the module never
-//      spoke
+//      pairing for three minutes and nobody took it up), fe it sent frames but
+//      never said where its network stood, ff it sent nothing that could be
+//      read (Tuya_WifiState in tuya_link.h)
 //   s  cycles whose sensor read failed
 //   p  only after the Wi-Fi button opened a pairing window: how many did,
 //      then how the last one went (DiagPairing) and how many reset commands
