@@ -4,15 +4,19 @@
 #include "diag_record.h"
 
 /* protocol.h ahead of mcu_api.h: it holds the switches mcu_api.h tests, and
- * mcu_api.h does not include it. Behind it, MCU_DP_UPLOAD_SYN is undefined and
- * the synchronous senders are not declared. */
+ * mcu_api.h does not include it. */
 #include "protocol.h"
 #include "mcu_api.h"
 #include "wifi.h"
 
-/* A string DP is built in the SDK's send buffer with no bounds check: four
- * bytes of DP header and then the text. */
-_Static_assert(4u + DIAG_TEXT_MAX <= WIFIR_UART_SEND_BUF_LMT, "DP 104 overruns the SDK's send buffer");
+/* The largest push: every DP at once, DP 104 at its longest. Each DP is four
+ * bytes of header (id, type, two bytes of length) and then its value: four
+ * bytes for a value DP (101, 103, 1, 2, 4), one for an enum or a bool (3,
+ * 102), the text for a string (104). The frame is built in the SDK's send
+ * buffer, which nothing bounds-checks. */
+#define PUSH_MAX_BYTES ((5u * (4u + 4u)) + (2u * (4u + 1u)) + (4u + DIAG_TEXT_MAX))
+
+_Static_assert(PUSH_MAX_BYTES <= WIFIR_UART_SEND_BUF_LMT, "the push overruns the SDK's send buffer");
 
 /* The byte the receive interrupt lands in. One byte, permanently re-armed: see
  * BSP_Wifi_Receive. */
@@ -309,73 +313,112 @@ void Tuya_SetDiag(const char* text, uint8_t len)
     diag_len = len;
 }
 
-/* Both pushes. `with_ack` sends the temperature, last, as a synchronous
- * report, and expects its answer.
+/* Add the header of one DP to the frame being built in the SDK's send buffer,
+ * `len` bytes in: its id, its type and the length of its value. Returns the
+ * frame's new length. */
+static u16 AppendDpHeader(u16 len, u8 dpid, u8 type, u8 size)
+{
+    len = set_wifi_uart_byte(len, dpid);
+    len = set_wifi_uart_byte(len, type);
+    len = set_wifi_uart_byte(len, 0u);
+
+    return set_wifi_uart_byte(len, size);
+}
+
+/* ...and a whole DP whose value is a number: `size` bytes of it, high byte
+ * first, as the SDK's own senders put it on the wire. */
+static u16 AppendDp(u16 len, u8 dpid, u8 type, u8 size, u32 value)
+{
+    len = AppendDpHeader(len, dpid, type, size);
+
+    while (size > 0u)
+    {
+        size--;
+        len = set_wifi_uart_byte(len, (u8) (value >> (8u * size)));
+    }
+
+    return len;
+}
+
+/* Both pushes: every DP there is something to say for, in one frame.
+ * `with_ack` sends it as a synchronous report and expects its answer.
  *
- * One synchronous report, not one per reading: the SDK's own notes
- * (protocol.h, item 14) say no second one may go out before the module has
- * answered the first, and the module takes up to 5 s to answer when the
- * network is poor. The temperature goes last so that its answer covers
- * everything sent before it on the same connection. */
+ * One frame, so that the answer covers the report: the module answers for the
+ * frame it was sent, every DP in it. Until 2026-11-18
+ * each DP went in a frame of its own and only the temperature's asked for an
+ * answer, on the idea that one answer would cover everything sent ahead of it
+ * on the same connection. It did not: about one report in 40-50 reached the
+ * cloud log as the temperature alone, and the firmware counted it delivered.
+ * Tuya's protocol allows several DPs in one frame of either kind, and
+ * recommends it.
+ *
+ * Plain, it is also the answer to the module's own status queries
+ * (all_data_update), and the push of a module that never answers. */
 static void ReportDps(bool with_ack)
 {
-    /* First, because they do not depend on the reading set below. */
+    u16 len = 0u;
+
+    /* Not part of the reading set: they have their own "nothing yet", and go
+     * out with or without a reading. */
     if ((battery_min_mv != 0u) && (battery_min_mv < BATTERY_MIN_REPORT_BELOW_MV))
     {
-        (void) mcu_dp_value_update(DPID_BATTERY_MIN_VOLTAGE, (u32) battery_min_mv);
+        len = AppendDp(len, DPID_BATTERY_MIN_VOLTAGE, DP_TYPE_VALUE, 4u, battery_min_mv);
     }
 
     /* No threshold: until the gauge is calibrated against it, every value is
      * worth having in the history. */
     if (battery_average_min_mv != 0u)
     {
-        (void) mcu_dp_value_update(DPID_BATTERY_AVG_MIN_VOLTAGE, (u32) battery_average_min_mv);
+        len = AppendDp(len, DPID_BATTERY_AVG_MIN_VOLTAGE, DP_TYPE_VALUE, 4u, battery_average_min_mv);
     }
 
     if (diag_len != 0u)
     {
-        (void) mcu_dp_string_update(DPID_DIAG, (const u8*) diag_text, diag_len);
+        len = AppendDpHeader(len, DPID_DIAG, DP_TYPE_STRING, diag_len);
+        len = set_wifi_uart_buffer(len, (const u8*) diag_text, diag_len);
     }
 
-    if (!dps.valid)
+    /* No readings until Tuya_SetDps has supplied a set: the module can query
+     * before this device has measured anything -- it queries on every
+     * reconnect, and a pairing window can open from the button before the
+     * first cycle completes. Zeroes would put -45 C and 0 % into the app's
+     * history. */
+    if (dps.valid)
     {
-        /* The module can query before this device has measured anything --
-         * it queries on every reconnect, and a pairing window can open from
-         * the button before the first cycle completes. Reporting nothing is
-         * right; reporting zeroes would put -45 C and 0 % into the app's
-         * history. */
+        /* DP 1 is a signed value with range -200..600, i.e. 0.1 C units,
+         * which is exactly what temp_c10 already is -- no scaling here. Cast
+         * through int32 so a sub-zero temperature sign-extends to all 32 bits
+         * before AppendDp takes it apart; the cloud reads the four bytes as a
+         * two's-complement int32. */
+        len = AppendDp(len, DPID_TEMP_CURRENT, DP_TYPE_VALUE, 4u, (u32) (int32_t) dps.temp_c10);
+        len = AppendDp(len, DPID_HUMIDITY_VALUE, DP_TYPE_VALUE, 4u, dps.rh_pct);
+        len = AppendDp(len, DPID_BATTERY_STATE, DP_TYPE_ENUM, 1u, (u8) dps.battery_state);
+        len = AppendDp(len, DPID_BATTERY_PERCENTAGE, DP_TYPE_VALUE, 4u, dps.battery_pct);
+
+        /* Sent false as well as true, so the app clears the flag once a good
+         * cell goes in. */
+        len = AppendDp(len, DPID_BATTERY_DAMAGED, DP_TYPE_BOOL, 1u, dps.battery_damaged ? 1u : 0u);
+    }
+
+    if (len == 0u)
+    {
         return;
     }
 
-    (void) mcu_dp_value_update(DPID_HUMIDITY_VALUE, (u32) dps.rh_pct);
-    (void) mcu_dp_enum_update(DPID_BATTERY_STATE, (u8) dps.battery_state);
-    (void) mcu_dp_value_update(DPID_BATTERY_PERCENTAGE, (u32) dps.battery_pct);
+    u8 command = STATE_UPLOAD_CMD;
 
-    /* Sent false as well as true, so the app clears the flag once a good cell
-     * goes in. */
-    (void) mcu_dp_bool_update(DPID_BATTERY_DAMAGED, dps.battery_damaged ? 1u : 0u);
-
-    /* DP 1 is a signed value with range -200..600, i.e. 0.1 C units, which is
-     * exactly what temp_c10 already is -- no scaling here. Cast through int32
-     * so a sub-zero temperature sign-extends to all 32 bits before
-     * mcu_dp_value_update() takes it apart; the cloud reads the four bytes as
-     * a two's-complement int32. */
-    u32 temp_wire = (u32) (int32_t) dps.temp_c10;
-
-    if (!with_ack)
+    if (with_ack)
     {
-        (void) mcu_dp_value_update(DPID_TEMP_CURRENT, temp_wire);
+        /* Before sending: the answer can come back from inside the next
+         * service pass, and must find the count ready for it. */
+        acks_expected = 1u;
+        acks_received = 0u;
+        ack_refused   = false;
 
-        return;
+        command = STATE_UPLOAD_SYN_CMD;
     }
 
-    /* Before sending: the answer can come back from inside the next service
-     * pass, and must find the count ready for it. */
-    acks_expected = 1u;
-    acks_received = 0u;
-    ack_refused   = false;
-
-    (void) mcu_dp_value_update_syn(DPID_TEMP_CURRENT, temp_wire);
+    wifi_uart_write_frame(command, MCU_TX_VER, len);
 }
 
 void Tuya_ReportCachedDps(void)

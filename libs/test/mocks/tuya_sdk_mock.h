@@ -10,7 +10,9 @@
 //
 // So the SDK's entry points are captured rather than implemented, and the one
 // thing the glue reads back from it -- the Wi-Fi work state -- becomes
-// something a test scripts directly.
+// something a test scripts directly. The exception is the DP reports: the glue
+// builds those frames itself, with the SDK's byte writers, so the mock takes
+// each frame apart again the way the module reads it.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -91,13 +93,25 @@ uint8_t tuyaSdkMockRxByteAt(int index);
 
 typedef struct {
     uint8_t  dpid;
-    bool     is_enum;
-    bool     sync;  /* sent as a synchronous report (0x22), asking for an answer */
+    uint8_t  type;  /* DP_TYPE_VALUE, _ENUM, _BOOL or _STRING (wifi.h), as on the wire */
+    bool     sync;  /* went in a synchronous report (0x22), which asks for an answer */
+    int      frame; /* which frame it went in, counting from 0 at tuyaSdkMockReset */
     uint32_t value; /* the raw value as it would go on the wire; a string's length */
 } TuyaSdkMockDp;
 
+/* Every DP of every report frame, in the order they went out. */
 int  tuyaSdkMockDpCount(void);
 bool tuyaSdkMockDpAt(int index, TuyaSdkMockDp* out);
+
+/* Report frames sent (wifi_uart_write_frame), plain and synchronous. */
+int tuyaSdkMockFrameCount(void);
+
+/* Of those, the ones that were not a well-formed report: another command or
+ * protocol version, nothing in it, DPs that do not add up to exactly its
+ * length, a DP the product does not have or not of its type, a value of the
+ * wrong size for its type, a bool other than 0 or 1, or bytes written past
+ * the end of the SDK's send buffer. Every test expects 0. */
+int tuyaSdkMockBadFrameCount(void);
 
 /* The most recent value reported for `dpid`, or false if it was never sent. */
 bool tuyaSdkMockLastDpValue(uint8_t dpid, uint32_t* out_value);

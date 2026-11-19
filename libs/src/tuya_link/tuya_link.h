@@ -59,10 +59,10 @@ bool Tuya_WaitUntil(bool (*condition)(void), uint32_t timeout_ms);
 
 /* Keep servicing the SDK for `ms`, ignoring any condition.
  *
- * Used to drain a window after the report goes out: mcu_dp_*_update() only
- * queues bytes, and the module still has an acknowledgement to send back.
- * Cutting the supply the instant the last byte leaves the shift register
- * discards all of that.
+ * Used to drain a window after a plain report goes out: the frame has only
+ * left the MCU's UART, and the module still has to send it on. Cutting the
+ * supply the instant the last byte leaves the shift register discards all of
+ * that.
  */
 void Tuya_ServiceFor(uint32_t ms);
 
@@ -185,29 +185,31 @@ void Tuya_SetBatteryMinMv(uint16_t min_mv, uint16_t average_min_mv);
  */
 void Tuya_SetDiag(const char* text, uint8_t len);
 
-/* Push the cached readings to the module.
+/* Push the cached readings to the module, all in one frame, as a plain report
+ * (cmd 0x07).
  *
  * Called by the SDK itself (all_data_update in ../../../tuya/protocol.c)
  * whenever the module asks for everything, and by the cycle once the cloud is
  * up. Sends no readings until Tuya_SetDps() has supplied a set, so a query
  * arriving before the first measurement reports nothing rather than zeroes --
  * and, the same way, no DP 101 while its value is 0 or 1000 mV and above, no
- * DP 103 while its value is 0, and no DP 104 while there is no text.
+ * DP 103 while its value is 0, and no DP 104 while there is no text. With
+ * none of them, no frame at all.
  */
 void Tuya_ReportCachedDps(void);
 
-/* The same push, but the temperature (DP 1) goes out last, as a synchronous
- * report (cmd 0x22): the module answers it (0x23) once the cloud has taken it,
- * or with a refusal if it could not deliver it within 5 s. Everything else
- * goes ahead of it as plain reports on the same connection, so that one
- * answer covers the whole push.
+/* The same frame, sent as a synchronous report (cmd 0x22): the module answers
+ * it (0x23) once the cloud has taken it, or with a refusal if it could not
+ * deliver it within 5 s. The answer is for the frame, so it covers every DP in
+ * the report.
  *
- * Only one: the SDK allows no second synchronous report before the first is
- * answered (protocol.h, item 14).
+ * Only one per window: the SDK allows no second synchronous report before the
+ * first is answered (protocol.h, item 14).
  *
  * Returns at once; Tuya_ReportAnswered says when the answer is in, and
- * Tuya_ReportConfirmed whether it said yes. With no readings cached there is
- * nothing to confirm, and this is plain Tuya_ReportCachedDps.
+ * Tuya_ReportConfirmed whether it said yes. For a report, i.e. once
+ * Tuya_SetDps() has supplied readings: with nothing to send at all, nothing
+ * goes out and no answer comes.
  */
 void Tuya_ReportCachedDpsWithAck(void);
 

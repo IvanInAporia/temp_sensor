@@ -498,8 +498,8 @@ void weather_data_user_handle(i8* name, u8 type, const u8* weather_data, i8 day)
  * @note   The MCU needs to implement this function.
  */
 void get_upload_syn_result(u8 result) {
-    /* PORTED: the module's answer to the cycle's synchronous temperature
-       report.  Runs inside wifi_uart_service(), i.e. inside Tuya_Service(),
+    /* PORTED: the module's answer to the cycle's synchronous report, which
+       carries every DP.  Runs inside wifi_uart_service(), i.e. inside Tuya_Service(),
        so it only records the answer; the cycle reads it back through
        Tuya_ReportAnswered()/Tuya_ReportConfirmed(). */
     Tuya_OnSyncResult(result);

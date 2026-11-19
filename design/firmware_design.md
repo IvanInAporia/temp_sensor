@@ -219,14 +219,32 @@ Reaching the cloud is not the same as delivering. The kitchen board's window at
 the firmware committed them anyway. About 1 in 20–28 windows looked like that on
 the kitchen and office boards.
 
-So the push after the cloud is up (`Tuya_ReportCachedDpsWithAck`) sends DPs 101,
-103 and 104, then humidity and the battery DPs as plain reports, and the
-**temperature last, as a synchronous report** (cmd 0x22). The module answers it
+So the push after the cloud is up (`Tuya_ReportCachedDpsWithAck`) sends **every
+DP in one frame, as a synchronous report** (cmd 0x22). The module answers it
 (0x23) once the cloud has it, or refuses after 5 s if it can't deliver. The
-plain reports go ahead of it on the same connection, so that one answer covers
-the whole push. It is only one because the SDK allows no second synchronous
-report before the first is answered (`tuya/protocol.h`, item 14). The answers to
-the module's own status queries (`all_data_update`) stay plain.
+answer is for the frame, so it covers the whole report. There is one per
+window, because the SDK allows no second synchronous report before the first is
+answered (`tuya/protocol.h`, item 14). The answers to the module's own status
+queries (`all_data_update`) are the same frame, sent plain (cmd 0x07).
+
+**One frame, since 2026-11-18.** From 2026-11-11 only the temperature asked for
+an answer. It went last, behind the other DPs, each in a plain frame of its own,
+on the idea that one answer covered everything sent ahead of it on the same
+connection. It didn't. In the cloud logs of 11-12 to 11-18, about one report in
+40–50 arrived as the temperature alone; the rest of its DPs never showed up. A
+few more lost only the first one or two DPs of the push. The firmware counted
+all of them delivered, so DP 104 and the battery minimums were cleared unsent.
+The module did answer every time: DP 104 never read `m=04`. Tuya's protocol
+allows several DPs in one frame of either kind. It recommends sending them as
+one packet, and single-DP reports at least 250 ms apart; the push sent six or
+seven back to back. The boards on the plain-only build (garden and roof, 709
+reports) show no partial reports. Their losses could only show as whole windows
+missing.
+
+The frame is built in `tuya_link.c` (`ReportDps`) with the SDK's byte writers,
+not its one-DP senders. With the SDK's send buffer raised to fit the largest
+push (`WIFIR_UART_SEND_BUF_LMT` 94, checked at compile time), that made the
+image 216 bytes smaller and cost 46 bytes of RAM.
 
 | The module | The report | The window |
 |---|---|---|
@@ -235,9 +253,15 @@ the module's own status queries (`all_data_update`) stay plain.
 | does not answer within 6 s, and has answered before in this run | not delivered | powers off |
 | does not answer within 6 s, and never has in this run | delivered, by the old rule (reaching the cloud is delivering) | the run stops asking: later windows push plainly and drain 2 s |
 
-- **Whether the module answers at all is unverified** for firmware 3.0.93
-  (todo.md, hardware check 5). The last row is the fallback that keeps a module
-  without 0x22 working as before, at the cost of one 6 s wait per boot.
+- **Module firmware 3.0.93 answers a one-DP 0x22.** The cloud logs show it: a
+  run that never got an answer would stop sending 0x22 after its first window,
+  yet the second `temp_current` row that only 0x22 builds produce kept appearing
+  days into a run. **It answers the many-DP frame too.** On the bench on
+  2026-11-18, the first window of a run cut the supply 2 s after power-up
+  instead of waiting 6 s. The next report read `w=0`, and the cloud logged every
+  DP with one timestamp (todo.md, hardware check 5). The last row is the
+  fallback that keeps a module without 0x22 working as before, at the cost of
+  one 6 s wait per boot.
 - **A pairing window still drains 10 s**, whatever the answer: the app is still
   registering the device.
 - **An answer saves power too.** A window powers off as soon as the answer is in,
@@ -592,14 +616,19 @@ Current figures (Debug, `-Os -flto`):
 
 ```
    text    data     bss     dec     hex
-  16144       8    1720   17872    45d0
+  15920       8    1768   17696    4520
 ```
 
 `bss` includes the linker script's 1024-byte `._user_heap_stack` reservation, so
-static RAM is ~704 bytes and the stack has ~1330 available. **Flash holds `text`
-plus `data`: 16,152 of 16,384 bytes, leaving ~230. Release (without
-`DEBUG`/`NO_SLEEP`) is 36 bytes bigger still: 16,180 + 8, leaving ~196.** (When
+static RAM is ~752 bytes and the stack has ~1290 available. **Flash holds `text`
+plus `data`: 15,928 of 16,384 bytes, leaving ~456. Release (without
+`DEBUG`/`NO_SLEEP`) is 36 bytes bigger: 15,956 + 8, leaving ~420.** (When
 `-Os` gave 12.5 KB, the same tree at `-O2` was 13.6 KB, so `-O2` no longer fits.)
+
+On 2026-11-18, from 16,136 + 8: building the DP push as one frame in
+`tuya_link.c` (§4, "Delivered means the module said so") gave back 216 bytes,
+because the SDK's one-DP senders are no longer linked. The SDK's send buffer
+grew by 46 bytes of RAM to hold the frame.
 
 On 2026-11-12, from 15,748 + 8: the pairing check (§7, "Pairing") cost 356 bytes:
 the answer wait and resend, the `p` field of DP 104 with its fourth retained word,
@@ -638,17 +667,19 @@ Every edit made to the SDK is marked `PORTED:` with the reason. They are:
 | File | Change |
 |---|---|
 | `protocol.c` | `uart_transmit_output` → `BSP_Wifi_TransmitByte`; `all_data_update` → `Tuya_ReportCachedDps` |
-| `protocol.h` | receive/process buffers raised from 16/24 to 32/32; `WIFI_TEST_ENABLE` off; notes on `CONFIG_MODE` and the send buffer |
+| `protocol.h` | receive/process buffers raised from 16/24 to 32/32; send buffer from 48 to 94, for the one-frame DP push (§4); `MCU_DP_UPLOAD_SYN` on; `WIFI_TEST_ENABLE` off; notes on `CONFIG_MODE` |
 | `mcu_api.c` | four `#error` porting markers removed; `wifi_uart_service`'s fill level hoisted so `wifi_protocol_init` resets it; the oversize-frame branch fixed (it allowed a frame the buffer cannot hold, and left the bad header in place to be found again on every pass — **a wedged parser for the rest of the window**); `mcu_reset_wifi` forgets the cached Wi-Fi state |
 | `system.h` | `rx_buf_in` / `rx_buf_out` made `volatile` pointers — they are shared with the receive interrupt, and only the bytes they point at were |
 
 The ring size is load-bearing and **fails silently when too small**.
 `uart_receive_input()` drops a byte without a word when the ring is full — no UART
 error, nothing any counter can see — so the ring has to cover the longest gap
-between `wifi_uart_service()` calls. The longest gap here is `all_data_update()`:
-`uart_transmit_output` blocks a byte at a time, so six DP frames (84 bytes) hold
-the loop for ~88 ms while the module is free to send a heartbeat or a status
-change. Those are 7–8 bytes each; 32 gives a 39-byte ring. The process buffer is
+between `wifi_uart_service()` calls. The longest gap here is a DP push (the
+cycle's, or `all_data_update()`'s): `uart_transmit_output` blocks a byte at a
+time, so its one frame holds the loop for ~51 ms at the usual 49 bytes, and
+~105 ms at the largest, 101, while the module is free to send a heartbeat or a
+status change. Those are 7–8 bytes each; 32 gives a 39-byte ring. (Before the
+push was one frame it was up to 150 bytes.) The process buffer is
 margin rather than a cliff now that an oversize frame is discarded.
 
 **Pairing** is the reset command (`0x04`, `mcu_reset_wifi`), not "reset and select
@@ -771,9 +802,6 @@ less than the old latch did, but it still matters:
   DP 104 (`u=`, `m=01`) of a pairing that gets through, and the device keeps
   asking every 2 h in the meantime.
 
-Also unverified: **whether module firmware 3.0.93 answers a synchronous report**
-(cmd 0x22) at all (§4, "Delivered means the module said so"). If it doesn't,
-every run spends one 6 s wait finding out and then reports as before. And
-**whether the RTC backup registers ride through the Reset button on this board**:
-RM0377 says they do. The first report after a press should read `r=pin` with
+Also unverified: **whether the RTC backup registers ride through the Reset
+button on this board**: RM0377 says they do. The first report after a press should read `r=pin` with
 `c` above 1 if they do, and `r=pin c=1` after a long run if they don't.

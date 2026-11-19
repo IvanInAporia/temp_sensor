@@ -79,7 +79,7 @@ _Static_assert(DIAG_WORDS <= BSP_RETAINED_WORDS, "the diagnostic record does not
 #define WIFI_PAIRING_ANSWER_MS (2u * 1000u)
 #define WIFI_PAIRING_SENDS     3u
 
-/* How long the module is given to answer the report's synchronous temperature
+/* How long the module is given to answer the synchronous report
  * (Tuya_ReportCachedDpsWithAck). The SDK's notes (protocol.h, item 14) say the
  * module answers with a refusal after 5 s when it cannot deliver, and that
  * the MCU must wait longer than that. A module that has not answered by now
@@ -87,9 +87,9 @@ _Static_assert(DIAG_WORDS <= BSP_RETAINED_WORDS, "the diagnostic record does not
 #define WIFI_ACK_TIMEOUT_MS (6u * 1000u)
 
 /* Held open after the DPs go out, when the module does not answer for them.
- * mcu_dp_*_update() only queues bytes; the module still has to send them on.
- * Cutting the supply the instant the last byte leaves the shift register
- * throws all of that away. With an answer there is nothing to wait for: it
+ * A plain report has only left the MCU's UART; the module still has to send
+ * it on. Cutting the supply the instant the last byte leaves the shift
+ * register throws that away. With an answer there is nothing to wait for: it
  * comes back once the cloud has the report. */
 #define WIFI_DRAIN_MS (2u * 1000u)
 

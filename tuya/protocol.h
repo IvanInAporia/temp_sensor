@@ -95,11 +95,14 @@ If this function needs to be enabled, the UART receive buffer will become larger
    uart_receive_input() drops a byte without a word when the ring is full -- no
    UART error, nothing any counter can see -- so the ring has to cover the
    longest gap between wifi_uart_service() calls.  The longest gap in this
-   firmware is all_data_update(): uart_transmit_output blocks a byte at a time,
-   so six DP frames (84 bytes) hold the loop for ~88 ms while the module is
-   free to send a heartbeat or a status change.  Those are 7-8 bytes each; 39
-   bytes is ~40 ms of continuous wire time at 9600 8N1, which the module never
-   sends.  Tuya's 16 gives 23 bytes.
+   firmware is a DP push (ReportDps in tuya_link.c, which all_data_update()
+   calls too): uart_transmit_output blocks a byte at a time, so the push's one
+   frame holds the loop for ~51 ms at its usual 49 bytes and ~105 ms at its
+   largest, 101, while the module is free to send a heartbeat or a status
+   change.  Those are 7-8 bytes each; 39 bytes is ~40 ms of continuous wire
+   time at 9600 8N1, which the module never sends.  Tuya's 16 gives 23 bytes.
+   (Until 2026-11-18 each DP went in a frame of its own, and the push was up to
+   150 bytes.)
 
    WIFI_DATA_PROCESS_LMT sizes frame assembly.  Every DP on this product is
    report-only, so the module never issues DP data and the largest inbound
@@ -120,12 +123,17 @@ If this function needs to be enabled, the UART receive buffer will become larger
 
 #endif
 
-/* PORTED: note only.  The longest outgoing frame is the product information
-   reply, {"p":"<PID>","v":"1.0.0","m":2}, at 42 data bytes.  Nothing bounds
-   the writes into this buffer, so anything added to that reply
-   (CONFIG_MODE_DELAY_TIME, CONFIG_MODE_CHOOSE, LONG_CONN_LOWPOWER) has to be
-   checked against 48 here. */
-#define WIFIR_UART_SEND_BUF_LMT         48              //Determined based on user DP data size. Must be greater than 48.
+/* PORTED: raised from 48 to 94 on 2026-11-18, for the DP push: every DP in one
+   frame, so that the module's single answer to a synchronous report covers all
+   of them (ReportDps in tuya_link.c, which checks its largest push against
+   this at compile time).  Cost: 46 bytes of RAM.
+
+   Nothing bounds the writes into this buffer.  The next longest frame is the
+   product information reply, {"p":"<PID>","v":"1.0.0","m":2}, at 42 data
+   bytes, so anything added to that reply (CONFIG_MODE_DELAY_TIME,
+   CONFIG_MODE_CHOOSE, LONG_CONN_LOWPOWER) has to be checked against this
+   too. */
+#define WIFIR_UART_SEND_BUF_LMT         94              //Determined based on user DP data size. Must be greater than 48.
 /******************************************************************************
                         4: Define Module Working Mode
 Module self-handling:
@@ -228,9 +236,11 @@ The MCU can call mcu_get_green_time() function to initiate time calibration afte
 2) Each transmission will have a response from the module. Multiple reports cannot be made before the WIFI module responds;
 3) If the network is poor and data cannot be reported in time, the module will return failure after 5 seconds. The MCU needs to wait more than 5 seconds.
 ******************************************************************************/
-/* PORTED: enabled for the temperature report that the cycle waits on
-   (Tuya_ReportCachedDpsWithAck, tuya_link.c).  Only that one push is
-   synchronous; the answers to the module's own queries stay plain. */
+/* PORTED: enabled for the report that the cycle waits on
+   (Tuya_ReportCachedDpsWithAck, tuya_link.c): one frame with every DP in it,
+   built there rather than with the one-DP mcu_dp_*_update_syn() senders.  Only
+   that one push is synchronous; the answers to the module's own queries stay
+   plain. */
 #define         MCU_DP_UPLOAD_SYN                   //Enable synchronous status reporting function
 
 /******************************************************************************

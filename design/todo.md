@@ -260,6 +260,13 @@ hold-off, faster readings catch more heating/cooling swings and send more report
   ahead of it. And the fallback is learned once per run: a module that has never answered
   gets the old rule and isn't asked again until a reset; one that has answered before
   and then doesn't is a failed window. The ack wait is 6 s, past the module's own 5 s.
+- [x] Corrected 2026-11-18: **one frame with every DP**, sent as the synchronous report.
+  The answer turned out to cover only the frame it is for. In the cloud logs of
+  11-12..18 about one report in 40–50 arrived as the temperature alone, and the
+  firmware had cleared DP 104 and the battery minimums as sent. Tuya's protocol
+  allows several DPs per 0x22 frame. See firmware_design.md §4. On the bench on
+  2026-11-18 the module answered it and the cloud logged every DP (check 5); a day's
+  run is still to come.
 
 **Why.** Today a report counts as sent as soon as the cloud is connected, followed by a
 fixed 2 s `WIFI_DRAIN_MS`. With synchronous reporting (cmd 0x22, module answers 0x23 with
@@ -431,18 +438,41 @@ the room moves faster than the interpolated replay assumed; the hold-off
 
 - [ ] Done
 
-The code is in (item 5), with a fallback for a module that doesn't answer. To tell which
-one this is, capture one report window's UART (logic analyser on PA2/PA3), or time the
-module's rail on the scope:
-- **It answers:** a frame with command byte 0x23 and one data byte (`55 AA vv 23 00 01 01 cs`,
-  `01` taken, `00` refused) comes back after the 0x22. The rail drops right after it, with
-  no 2 s tail.
-- **It doesn't:** no 0x23. The first window of a run stays up about 6 s after the push,
-  and later windows have the 2 s tail.
+**A one-DP 0x22: yes.** The cloud logs settle it. A run whose module never answered would
+stop sending 0x22 after its first window, but the doubled `temp_current` row that only the
+0x22 builds produce kept appearing days into a run, on kitchen, bedroom, front and office.
+DP 104 never read `m=04`, so no answer was a refusal either.
 
-If it never answers, item 5's code costs one 6 s wait per boot and about 100 bytes, and
-can come out. If it answers 0 (refused) on a healthy network, look at the frame before
-deciding anything.
+**Still to check: the one frame with every DP (2026-11-18).** Before flashing it to the
+boards, on the bench:
+1. Capture one report window's UART (logic analyser on PA2/PA3), or time the module's
+   rail on the scope. The 0x22 frame now carries every DP (`55 AA 03 22 00 2A ...`, 42 data
+   bytes for a usual report). A 0x23 should come back (`55 AA vv 23 00 01 01 cs`, `01`
+   taken, `00` refused), and the rail drops right after it, with no 2 s tail.
+2. In the cloud log (`tools/tuya_logs`), that window shows every DP it sent: 103, 1, 2,
+   3, 4, 102, and 104 after a reset.
+3. Run it for a day. No report should arrive as the temperature alone, and none should be
+   missing its first DPs.
+
+**On the office board, 2026-11-18** (flashed ~17:50, reports at 17:52, 18:01 and 18:04):
+- Steps 1 and 2 pass. The first window of each run (the reflash, then two Reset presses)
+  cut the module's supply 2.0 s after power-up, about 0.25 s after the push, instead of
+  holding it 6 s. The next reports read `w=0`, so each answer was "taken": a refusal is
+  a failed window. The cloud logged every DP of a report with one timestamp; the old
+  build's were spread over ~120 ms with the temperature last.
+- The UART was sampled at 3.2 kHz, too slow to read the bytes, but the frame lengths and
+  their order fit. First the product info answer, then two ~74 ms frames: the 0x22, and
+  the plain answer to the module's status query. Then a short frame from the module, and
+  the supply is cut.
+- Still open: an ordinary report (DP 103, no DP 104), and step 3.
+
+What else it could do:
+- **No 0x23:** the first window of a run stays up about 6 s after the push, and later
+  windows send plainly, with the 2 s tail. Reports still arrive (the plain answer to the
+  module's status query carries them), but unconfirmed, as before item 5.
+- **0x23 with `00` on a healthy network:** every report counts as failed, and the board
+  retries twice and pauses 2 h, over and over, while the cloud may have the data anyway.
+  Don't flash the boards with it. Look at the frame first.
 
 ### 6: the platform, the Reset button and the watchdog
 

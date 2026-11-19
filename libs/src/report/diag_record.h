@@ -45,9 +45,9 @@
 /* `reset` once a report has carried it. */
 #define DIAG_RESET_REPORTED 0xFFu
 
-/* The longest text Diag_Format writes, with no terminator. The SDK builds a
- * string DP in a 48-byte buffer with no bounds check, and the DP header takes
- * 4 of those. */
+/* The longest text Diag_Format writes, with no terminator. It goes out in the
+ * same frame as every other DP, built in the SDK's send buffer with no bounds
+ * check; tuya_link.c checks the largest such frame against that buffer. */
 #define DIAG_TEXT_MAX 40u
 
 /* How many words Diag_Store fills. */

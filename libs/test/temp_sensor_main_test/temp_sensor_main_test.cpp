@@ -85,12 +85,27 @@ struct ReportRow {
 
 class TempSensorMainTest : public ::testing::Test {
 protected:
-    void SetUp() override { PowerOn(); }
+    void SetUp() override
+    {
+        tuyaSdkMockReset(); // nothing left over from the test before
+        PowerOn();
+    }
+
+    void TearDown() override { ExpectEveryFrameWellFormed(); }
+
+    // Whatever else a test is about, every report frame it sent must be one
+    // the module can read (tuyaSdkMockBadFrameCount).
+    void ExpectEveryFrameWellFormed() const
+    {
+        EXPECT_EQ(0, tuyaSdkMockBadFrameCount()) << "malformed report frames";
+    }
 
     // A fresh board: everything the mocks hold is reset, the retained words
     // with it, and the firmware starts. Also how a table row starts over.
     void PowerOn()
     {
+        ExpectEveryFrameWellFormed(); // before the reset forgets them
+
         bspMockReset();
         tuyaSdkMockReset();
 
@@ -209,6 +224,35 @@ protected:
         warm_ = !warm_;
         StageReading(warm_ ? 280 : 234, 55u);
         EXPECT_EQ(1, WindowsDuring(2));
+    }
+
+    // The report frames sent from the `first` captured DP on, as they would
+    // look in a capture: "sync [104 1 2 3 4 102]" for a synchronous report
+    // carrying those DPs, in that order, "plain [...]" for a plain one, and
+    // ", " between frames.
+    std::string FramesSince(int first) const
+    {
+        std::string   text;
+        int           frame = -1;
+        TuyaSdkMockDp dp;
+
+        for (int i = first; tuyaSdkMockDpAt(i, &dp); i++)
+        {
+            if (dp.frame != frame)
+            {
+                text += (frame < 0) ? "" : "], ";
+                text += dp.sync ? "sync [" : "plain [";
+                frame = dp.frame;
+            }
+            else
+            {
+                text += " ";
+            }
+
+            text += std::to_string(dp.dpid);
+        }
+
+        return (frame < 0) ? text : text + "]";
     }
 
     // How many times `dpid` has been reported so far.
@@ -1616,31 +1660,88 @@ TEST_F(TempSensorMainTest, AResetFindsOutAgainWithOneShortWindow)
 //
 // Reaching the cloud did not always mean the report did: the kitchen board's
 // window at 08:34 on 11-10 went online and its DPs never showed in the log. So
-// the temperature now goes out last as a synchronous report, and the module's
-// answer decides whether the report was delivered. A module that never answers
-// one gets the old rule: reaching the cloud is delivering.
+// the report goes out as a synchronous report, and the module's answer decides
+// whether it was delivered. A module that never answers one gets the old rule:
+// reaching the cloud is delivering.
+//
+// The answer is for the frame it was sent. From 11-11 to 11-18 only the
+// temperature asked for one, behind the other DPs in frames of their own, and
+// about one report in 40-50 reached the cloud log as the temperature alone. So
+// every DP of a report now goes in the one frame that asks.
 
 constexpr uint32_t kAckTimeoutMs = 6u * 1000u;
 constexpr uint32_t kDrainMs      = 2u * 1000u;
 
-TEST_F(TempSensorMainTest, TheTemperatureGoesLastAndAsksForAnAnswer)
+// A window's sag that puts DP 103 in the report after it, and DP 101 too.
+constexpr uint16_t kSagMv      = 1250u;
+constexpr uint16_t kSagAverageMv  = 1280u;
+constexpr uint16_t kDeepSagMv  = 950u;
+
+TEST_F(TempSensorMainTest, EachReportGoesOutAsOneFrame)
 {
-    ModuleReachesCloud();
-    tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_TAKEN);
-    ASSERT_EQ(1, WindowsDuring(1));
+    // DP 1 temperature, 2 humidity, 3 battery state, 4 battery %, 102 damaged;
+    // 101 and 103 the sag of the windows before, 104 the diagnostic text.
+    struct Row {
+        const char*           story;
+        std::function<void()> before; // everything up to the report
+        std::function<void()> report; // the cycles that send it
+        const char*           frames; // what the report's window sent
+    };
 
-    TuyaSdkMockDp dp;
-    int           last = tuyaSdkMockDpCount() - 1;
+    auto answers = [](TuyaSdkMockSyncAnswer answer) { tuyaSdkMockSetSyncAnswer(answer); };
+    auto sags    = [](uint16_t min_mv, uint16_t avg_mv) {
+        bspMockSetSagMinMv(min_mv);
+        bspMockSetSagAverageMinMv(avg_mv);
+    };
 
-    ASSERT_TRUE(tuyaSdkMockDpAt(last, &dp));
-    EXPECT_EQ(DPID_TEMP_CURRENT, dp.dpid);
-    EXPECT_TRUE(dp.sync);
+    const Row rows[] = {
+        {"the report after boot: no sag measured yet, and DP 104 says why",
+         [&] { answers(TUYA_MOCK_SYNC_TAKEN); },
+         [this] { ModuleReachesCloud(); RunCycles(1); },
+         "sync [104 1 2 3 4 102]"},
 
-    // One, and only one: the SDK allows no second before the first is answered.
-    for (int i = 0; i < last; i++)
+        {"an ordinary report",
+         [&] { answers(TUYA_MOCK_SYNC_TAKEN); sags(kSagMv, kSagAverageMv); SettleAt(234); },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         "sync [103 1 2 3 4 102]"},
+
+        {"a cell that sagged below 1000 mV: DP 101 as well",
+         [&] { answers(TUYA_MOCK_SYNC_TAKEN); sags(kDeepSagMv, kSagAverageMv); SettleAt(234); },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         "sync [101 103 1 2 3 4 102]"},
+
+        {"after three failed windows: everything at once",
+         [&] { answers(TUYA_MOCK_SYNC_TAKEN); sags(kDeepSagMv, kSagAverageMv); PausedAfterThreeFailures(); },
+         [this] { ModuleReachesCloud(); RunCycles(kCyclesPerPause); },
+         "sync [101 103 104 1 2 3 4 102]"},
+
+        {"a module that never answered: plain for the rest of the run",
+         [&] { answers(TUYA_MOCK_SYNC_SILENT); sags(kSagMv, kSagAverageMv); SettleAt(234); },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         "plain [103 1 2 3 4 102]"},
+
+        {"a pairing window whose sensor read failed: the last reading, plain",
+         [&] { answers(TUYA_MOCK_SYNC_TAKEN); sags(kSagMv, kSagAverageMv); SettleAt(234); },
+         [this] {
+             bspMockSensorSetReadFails(true);
+             bspMockPressButton();
+             RunCycles(1);
+             bspMockReleaseButton();
+         },
+         "plain [103 104 1 2 3 4 102]"},
+    };
+
+    for (const Row& row : rows)
     {
-        ASSERT_TRUE(tuyaSdkMockDpAt(i, &dp));
-        EXPECT_FALSE(dp.sync) << "DP " << int(dp.dpid);
+        PowerOn();
+        row.before();
+
+        int first   = tuyaSdkMockDpCount();
+        int windows = WindowsOpened();
+        row.report();
+
+        EXPECT_EQ(1, WindowsOpened() - windows) << row.story;
+        EXPECT_EQ(row.frames, FramesSince(first)) << row.story;
     }
 }
 
@@ -1686,7 +1787,7 @@ TEST_F(TempSensorMainTest, WhatTheFirstAnswerSaysAboutTheRest)
         const char*           module;
         TuyaSdkMockSyncAnswer first;
         TuyaSdkMockSyncAnswer second;
-        bool                  second_asks; // the second report's temperature is synchronous
+        bool                  second_asks; // the second report is synchronous
         bool                  second_delivered;
         uint32_t              second_min_ms;
         uint32_t              second_max_ms;
