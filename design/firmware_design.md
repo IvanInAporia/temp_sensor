@@ -408,7 +408,11 @@ style:
 2. **Power before drive, drive before power-off.** PA2 idles high push-pull;
    driving it into an unpowered module back-feeds VBAT through the module's input
    protection, and U5's QOD is unconnected so nothing would discharge that rail.
-   `Wifi_RailOn`/`Wifi_RailOff` in `main.c` own this ordering.
+   `Wifi_RailOn`/`Wifi_RailOff` in `main.c` own this ordering. At boot,
+   CubeMX's init leaves PA2 driving high, so `main()` parks it with
+   `Wifi_RailOff` at once, before its 2 s delay. Until 2026-11-18 that came
+   after the delay. Every reset then held the module rail at ~2.3 V for 2 s,
+   with the module browning out about every 165 ms (scope, office board).
 3. **Every path out of a Wi-Fi window cuts the supply.** Leaving the module
    powered is the one mistake that empties the cell outright.
 4. **The sag monitor never runs into a sleep.** The window stops it once the

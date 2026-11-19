@@ -117,14 +117,17 @@ int main(void)
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
 
-  // Delay to give the debugger a chance to attach
-  HAL_Delay(2000);
-
   /* MX_LPUART1_UART_Init() above configured PA2/PA3 as AF while PA4 is still
      low, i.e. TX idling high into an unpowered module.  Park them and settle
      into the known-off state; the application calls Wifi_RailOn() when it
-     actually wants the module. */
+     actually wants the module.  Before the delay below, not after: until
+     2026-11-18 it came after, and on the scope every reset then held the
+     module rail at ~2.3 V for those 2 s, fed through the module's RX
+     protection, with the module browning out about every 165 ms. */
   Wifi_RailOff();
+
+  // Delay to give the debugger a chance to attach
+  HAL_Delay(2000);
 
   /* Latches the reset reason, disarms the wakeup timer MX_RTC_Init() left
      running, enables the LPUART1 interrupt, and settles the board into its off
