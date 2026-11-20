@@ -651,3 +651,25 @@ are the parts only a board can show.
 - **DP 102 on a board with a poor holder:** it now stays on, with the percentage at 0, until
   the cell is taken out and put back. If that happens on a healthy cell more than once,
   DAMAGED_COLLAPSE_MV needs setting from DP 103 (the item above) before this is livable.
+
+### The MCU version in the cloud (2026-11-20)
+
+- [x] Done 2026-11-20: the office board read 1.1.1 in the cloud after its first report on
+  1.1.1, at 08:36. The cause was the module being powered off too soon. The drain stays at
+  10 s; no shorter value was tried, as it is only spent once per reset. The steps below are
+  kept for the record.
+
+The cloud went on showing MCU version 1.0.0 for a board running 1.1.0. Firmware 1.1.1
+keeps the module on for 10 s in the first window after a reset, on the guess that the
+module was being powered off before it could send the version (firmware_design.md section
+7, "The firmware version").
+
+- Flash 1.1.1 on the office board and let it report once. That first window should last
+  about 10 s longer than the others: in the cloud log, the gap between `online` and the
+  DPs stays a second, and the module stays reachable a little longer.
+- Read the cloud's record: the app's device update page, or the firmware endpoint
+  (`/v2.0/cloud/thing/{id}/firmware`, the "MCU Module" entry).
+- **It says 1.1.1:** the cause is confirmed. Then find how short the drain can be: halve
+  WIFI_VERSION_DRAIN_MS, bump the version, flash, read again.
+- **It still says 1.0.0:** try 30 s once. If that fails too, remove the board in the app
+  and pair it again. If only pairing updates the record, drop the drain: it buys nothing.

@@ -38,7 +38,25 @@ Tuya is not responsible for the functional results of the MCU.
 #define PRODUCT_KEY "smeeba2wkiop1su7"    //The unique product identification generated after product is created on development platform
 
 #endif
-#define MCU_VER "1.1.0"         //User's software version, used for MCU firmware update. Modify for MCU update version.
+/* PORTED: bump this with EVERY change to the firmware, in the same commit --
+   anything under libs/src, temp_sensor_main, tuya or the STM32 project that
+   changes what a board does.  It is the only thing that says which firmware a
+   board in the field is running: the module passes it to the cloud, and the
+   app shows it under the device's update page.
+
+   Semantic versioning, MAJOR.MINOR.PATCH:
+     MAJOR  the Tuya product or the app has to change with it: a DP removed,
+            renumbered or retyped, or one whose values now mean something else.
+     MINOR  new or changed behaviour that what is already there still reads
+            correctly: a new DP, a new feature, a different policy or threshold.
+            Resets PATCH to 0.
+     PATCH  a fix, with nothing else meant to change.
+   Comments, tests and documents alone do not count.
+
+   Tuya wants three numeric parts and nothing after them (its versions run
+   0.0.0 to 99.99.99), so no "-rc1" or "+build" suffixes.  design/
+   firmware_design.md section 7 lists what each version was. */
+#define MCU_VER "1.1.1"         //User's software version, used for MCU firmware update. Modify for MCU update version.
 
 /*  Module working mode selection, only one of three. Anti-mis-touch mode is recommended. */
 //#define CONFIG_MODE     CONFIG_MODE_DEFAULT             //Default working mode
@@ -129,8 +147,9 @@ If this function needs to be enabled, the UART receive buffer will become larger
    this at compile time).  Cost: 46 bytes of RAM.
 
    Nothing bounds the writes into this buffer.  The next longest frame is the
-   product information reply, {"p":"<PID>","v":"1.0.0","m":2}, at 42 data
-   bytes, so anything added to that reply (CONFIG_MODE_DELAY_TIME,
+   product information reply, {"p":"<PID>","v":"<MCU_VER>","m":2}, at 42 data
+   bytes with a five-character version and 45 at most, so anything added to
+   that reply (CONFIG_MODE_DELAY_TIME,
    CONFIG_MODE_CHOOSE, LONG_CONN_LOWPOWER) has to be checked against this
    too. */
 #define WIFIR_UART_SEND_BUF_LMT         94              //Determined based on user DP data size. Must be greater than 48.

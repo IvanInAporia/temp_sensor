@@ -102,6 +102,21 @@ _Static_assert(GAUGE_RETAINED_WORD < BSP_RETAINED_WORDS,
  * registering the device. */
 #define WIFI_PAIRING_DRAIN_MS (10u * 1000u)
 
+/* The first window after a reset drains this long too, whatever the answer:
+ * a reset is how new firmware arrives, and the module has to tell the cloud
+ * the MCU's new version (MCU_VER in ../tuya/protocol.h) in a request of its
+ * own, after it connects. Powered off the moment the report is answered --
+ * about a second after it comes online -- it never gets to.
+ *
+ * Checked on the office board on 2026-11-20. Flashed with 1.1.0 and no drain,
+ * it went on reading 1.0.0 in the cloud, as every board had since its
+ * pairing; flashed with 1.1.1 and this, it read 1.1.1 after its first report.
+ *
+ * Ten seconds is the first value tried, and nobody has looked for a shorter
+ * one: it is spent once per reset or battery swap, so it is not worth a
+ * second flash to find out. */
+#define WIFI_VERSION_DRAIN_MS (10u * 1000u)
+
 /* How long after a report window that never reached the cloud the next one may
  * open.
  *
@@ -573,6 +588,14 @@ static bool PushReport(bool have_reading, bool pairing)
         Tuya_ReportCachedDps();
 
         drain_ms = WIFI_DRAIN_MS;
+    }
+
+    if (diag.reset != DIAG_RESET_REPORTED)
+    {
+        /* No report has got through since the reset -- the record is cleared
+         * once this window returns as delivered -- so this is the module's
+         * chance to pass the MCU's version on. */
+        drain_ms = WIFI_VERSION_DRAIN_MS;
     }
 
     if (pairing)

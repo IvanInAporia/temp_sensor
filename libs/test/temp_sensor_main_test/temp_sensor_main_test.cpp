@@ -1928,6 +1928,10 @@ TEST_F(TempSensorMainTest, AResetFindsOutAgainWithOneShortWindow)
 constexpr uint32_t kAckTimeoutMs = 6u * 1000u;
 constexpr uint32_t kDrainMs      = 2u * 1000u;
 
+// The first window after a reset stays up this long after its report, for
+// the module to pass the MCU's version on.
+constexpr uint32_t kVersionDrainMs = 10u * 1000u;
+
 // A window's sag that puts DP 103 in the report after it, and DP 101 too.
 constexpr uint16_t kSagMv      = 1250u;
 constexpr uint16_t kSagAverageMv  = 1280u;
@@ -2006,17 +2010,21 @@ TEST_F(TempSensorMainTest, TheAnswerDecidesWhetherTheReportWasDelivered)
     // The report after boot, on a fresh run, for each way the module can
     // answer. Delivered or not shows in the next cycle: a report that did not
     // get through is retried five minutes later.
+    //
+    // Being the first window after a reset, it also stays up 10 s for the
+    // MCU's version (TheFirstWindowAfterAResetStaysUpForTheVersion), which
+    // is taken off here: what is left is the wait for the answer.
     struct Row {
         const char*           module;
         TuyaSdkMockSyncAnswer answer;
         bool                  delivered;
-        uint32_t              window_min_ms; // how long the module was powered
+        uint32_t              window_min_ms; // how long the module was powered, less the 10 s
         uint32_t              window_max_ms;
     };
 
     const Row rows[] = {
-        {"takes it: off at once, no drain",         TUYA_MOCK_SYNC_TAKEN,   true,  0u,            1000u},
-        {"refuses it: off at once, retried",        TUYA_MOCK_SYNC_REFUSED, false, 0u,            1000u},
+        {"takes it: no wait",                       TUYA_MOCK_SYNC_TAKEN,   true,  0u,            1000u},
+        {"refuses it: no wait, retried",            TUYA_MOCK_SYNC_REFUSED, false, 0u,            1000u},
         {"never answers: the old rule, after 6 s",  TUYA_MOCK_SYNC_SILENT,  true,  kAckTimeoutMs, kAckTimeoutMs + 1000u},
     };
 
@@ -2027,8 +2035,9 @@ TEST_F(TempSensorMainTest, TheAnswerDecidesWhetherTheReportWasDelivered)
         tuyaSdkMockSetSyncAnswer(row.answer);
 
         ASSERT_EQ(1, WindowsDuring(1)) << row.module;
-        EXPECT_GE(bspMockWifiLastWindowMs(), row.window_min_ms) << row.module;
-        EXPECT_LE(bspMockWifiLastWindowMs(), row.window_max_ms) << row.module;
+        ASSERT_GE(bspMockWifiLastWindowMs(), kVersionDrainMs) << row.module;
+        EXPECT_GE(bspMockWifiLastWindowMs() - kVersionDrainMs, row.window_min_ms) << row.module;
+        EXPECT_LE(bspMockWifiLastWindowMs() - kVersionDrainMs, row.window_max_ms) << row.module;
 
         EXPECT_EQ(row.delivered ? 0 : 1, WindowsDuring(1)) << row.module << ": a retry?";
     }
@@ -2119,6 +2128,119 @@ TEST_F(TempSensorMainTest, APairingWindowGivesTheAppItsTenSecondsWhateverTheAnsw
 
         EXPECT_GE(bspMockWifiLastWindowMs(), 10u * 1000u) << "answer " << int(answer);
     }
+}
+
+// --- The MCU's version ----------------------------------------------------------
+//
+// The module learns the MCU's version (MCU_VER) at every boot and has to pass
+// it to the cloud itself, after it connects. A window that powers it off the
+// moment the report is answered -- a second after it comes online -- never
+// lets it. New firmware always arrives with a reset, so the first window
+// after one stays up 10 s longer. On 2026-11-20 the office board ran 1.1.0
+// and the cloud still said 1.0.0; with the 10 s, it read 1.1.1 after its
+// first report.
+
+TEST_F(TempSensorMainTest, TheFirstWindowAfterAResetStaysUpForTheVersion)
+{
+    struct Row {
+        const char*           story;
+        std::function<void()> before; // everything up to the window
+        std::function<void()> window; // the cycles that open it
+        bool                  stays_up;
+    };
+
+    const Row rows[] = {
+        {"the report after a power-on",
+         [] {},
+         [this] { RunCycles(1); },
+         true},
+
+        {"the report after that one: off at once",
+         [this] { SettleAt(234); },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         false},
+
+        {"the report after flashing (a software reset)",
+         [this] { SettleAt(234); ResetKeepingPower(BSP_Reset_Software); },
+         [this] { RunCycles(1); },
+         true},
+
+        {"the report after the Reset button",
+         [this] { SettleAt(234); ResetKeepingPower(BSP_Reset_Pin); },
+         [this] { RunCycles(1); },
+         true},
+
+        {"the report after the watchdog",
+         [this] { SettleAt(234); ResetKeepingPower(BSP_Reset_IWatchdog); },
+         [this] { RunCycles(1); },
+         true},
+
+        {"the second report after a reset: off at once",
+         [this] { SettleAt(234); ResetKeepingPower(BSP_Reset_Pin); RunCycles(3); },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         false},
+
+        {"the report after boot was refused: its retry stays up too",
+         [this] { tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_REFUSED); RunCycles(1); },
+         [this] { tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_TAKEN); RunCycles(1); },
+         true},
+
+        {"...and the report after the retry does not",
+         [this] {
+             tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_REFUSED);
+             RunCycles(1);
+             tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_TAKEN);
+             RunCycles(3);
+         },
+         [this] { StageReading(280, 55u); RunCycles(2); },
+         false},
+
+        {"a module that never answers: the six seconds it is given to, then the ten",
+         [this] { tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_SILENT); SettleAt(234); ResetKeepingPower(BSP_Reset_Pin); },
+         [this] { RunCycles(1); },
+         true},
+    };
+
+    for (const Row& row : rows)
+    {
+        PowerOn();
+        ModuleReachesCloud();
+        tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_TAKEN);
+        row.before();
+
+        int windows = WindowsOpened();
+        row.window();
+        ASSERT_EQ(1, WindowsOpened() - windows) << row.story;
+
+        if (row.stays_up)
+        {
+            // The ten seconds, and with a module that never answers the six
+            // it is given to do so -- but not its 2 s drain on top.
+            EXPECT_GE(bspMockWifiLastWindowMs(), kVersionDrainMs) << row.story;
+            EXPECT_LT(bspMockWifiLastWindowMs(), kVersionDrainMs + kAckTimeoutMs + 1000u) << row.story;
+        }
+        else
+        {
+            EXPECT_LT(bspMockWifiLastWindowMs(), 1000u) << row.story;
+        }
+
+        EXPECT_FALSE(bspMockWifiIsPowered()) << row.story;
+    }
+}
+
+TEST_F(TempSensorMainTest, APairingWindowAfterAResetDrainsTenSecondsNotTwenty)
+{
+    // Both ten-second drains apply to it. They run together, not one after
+    // the other.
+    ModuleReachesCloud();
+    tuyaSdkMockSetSyncAnswer(TUYA_MOCK_SYNC_TAKEN);
+
+    bspMockPressButton();
+    ASSERT_EQ(1, WindowsDuring(1));
+    bspMockReleaseButton();
+
+    EXPECT_GE(bspMockWifiLastWindowMs(), kVersionDrainMs);
+    EXPECT_LT(bspMockWifiLastWindowMs(), kVersionDrainMs + 1000u);
 }
 
 TEST_F(TempSensorMainTest, AResetAsksAgain)

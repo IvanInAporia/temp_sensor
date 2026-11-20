@@ -708,16 +708,19 @@ Current figures (Debug, `-Os -flto`):
 
 ```
    text    data     bss     dec     hex
-  16260       8    1768   18036    4674
+  16276       8    1768   18052    4684
 ```
 
 `bss` includes the linker script's 1024-byte `._user_heap_stack` reservation, so
 static RAM is ~752 bytes and the stack has ~1290 available. **Flash holds `text`
-plus `data`: 16,268 of 16,384 bytes, leaving 116. Release (without
-`DEBUG`/`NO_SLEEP`) is 40 bytes bigger: 16,300 + 8, leaving 76.** (When
+plus `data`: 16,284 of 16,384 bytes, leaving 100. Release (without
+`DEBUG`/`NO_SLEEP`) is 40 bytes bigger: 16,316 + 8, leaving 60.** (When
 `-Os` gave 12.5 KB, the same tree at `-O2` was 13.6 KB, so `-O2` no longer fits.)
 
-On 2026-11-20, from 15,920 + 8: the battery gauge that only goes down (§5, "What
+On 2026-11-20, from 16,260 + 8: the 10 s for the MCU's version in the first
+window after a reset (§7, "The firmware version") cost 16 bytes.
+
+The same day, from 15,920 + 8: the battery gauge that only goes down (§5, "What
 the app shows") cost 340 bytes, nearly all of it inlined into `main`: the average,
 the new-cell rule, the retained word and its check, and the diagnostic record's
 check byte in place of its checksum word. **The next feature has to free its room
@@ -771,7 +774,7 @@ Every edit made to the SDK is marked `PORTED:` with the reason. They are:
 | File | Change |
 |---|---|
 | `protocol.c` | `uart_transmit_output` → `BSP_Wifi_TransmitByte`; `all_data_update` → `Tuya_ReportCachedDps` |
-| `protocol.h` | receive/process buffers raised from 16/24 to 32/32; send buffer from 48 to 94, for the one-frame DP push (§4); `MCU_DP_UPLOAD_SYN` on; `WIFI_TEST_ENABLE` off; notes on `CONFIG_MODE` |
+| `protocol.h` | receive/process buffers raised from 16/24 to 32/32; send buffer from 48 to 94, for the one-frame DP push (§4); `MCU_DP_UPLOAD_SYN` on; `WIFI_TEST_ENABLE` off; notes on `CONFIG_MODE`; `MCU_VER` and the rule for bumping it (below) |
 | `mcu_api.c` | four `#error` porting markers removed; `wifi_uart_service`'s fill level hoisted so `wifi_protocol_init` resets it; the oversize-frame branch fixed (it allowed a frame the buffer cannot hold, and left the bad header in place to be found again on every pass — **a wedged parser for the rest of the window**); `mcu_reset_wifi` forgets the cached Wi-Fi state |
 | `system.h` | `rx_buf_in` / `rx_buf_out` made `volatile` pointers — they are shared with the receive interrupt, and only the bytes they point at were |
 
@@ -820,9 +823,58 @@ The remaining compiler warnings in `tuya/` (a misleadingly indented
 `tuya_strncpy`, an unused local in a `#ifdef`-thinned switch) are untouched vendor
 code and are left alone on purpose.
 
+### The firmware version
+
+`MCU_VER` in [`../tuya/protocol.h`](../tuya/protocol.h) is the firmware's version.
+The MCU gives it to the module in the product information reply, the module passes
+it to the cloud, and the app should show it on the device's update page. It is the
+only thing that says which firmware a board in the field is running, so **it is
+bumped with every change to the firmware, in the same commit.** Until 2026-11-20
+it never was, and every board read 1.0.0 whatever it had been flashed with.
+
+Semantic versioning, MAJOR.MINOR.PATCH:
+
+| Part | Bump it when | Example |
+|---|---|---|
+| MAJOR | the Tuya product or the app has to change with it | a DP removed, renumbered or retyped, or one whose values now mean something else |
+| MINOR | behaviour is new or different, and what is already there still reads correctly | a new DP, a new feature, a different policy or threshold |
+| PATCH | something is fixed, with nothing else meant to change | a wrong timeout, a lost press |
+
+A MINOR bump resets PATCH to 0, a MAJOR bump resets both. Changes to comments,
+tests and documents alone don't count. Tuya wants three numeric parts and nothing
+after them, so no `-rc1` or `+build` suffixes.
+
+| Version | Date | What |
+|---|---|---|
+| 1.0.0 | until 2026-11-18 | everything up to `933a6ff`; the version was not being bumped |
+| 1.1.0 | 2026-11-20 | the battery gauge is averaged and only goes down; DP 102 latches (§5, "What the app shows") |
+| 1.1.1 | 2026-11-20 | the first window after a reset stays up 10 s, so the module can pass this version on (below) |
+
+**Getting it to the cloud is the module's job, and it needs time for it.** The
+module learns the version at every boot and tells the cloud in a request of its
+own after it connects. Since the synchronous report (§4) the window powers the
+module off the moment the report is answered, about a second after it comes
+online. On 2026-11-20 the office board was flashed with 1.1.0 and the cloud's
+firmware record (`/v2.0/cloud/thing/{id}/firmware`, "MCU Module") went on saying
+1.0.0, as it did for all six boards.
+
+So the first window after a reset drains 10 s after its report
+(`WIFI_VERSION_DRAIN_MS`), whatever the answer. New firmware always arrives with
+a reset, and "no report has got through since the reset" is something the
+diagnostic record already knows. It costs one longer window per reset or battery
+swap. A pairing window after a reset drains its own 10 s, not 20.
+
+**Confirmed the same day:** flashed with 1.1.1, the office board read 1.1.1 in the
+cloud after its first report, at 08:36. The five boards not yet flashed still read
+1.0.0. Ten seconds is the first value tried and it stays: it is spent once per
+reset or battery swap, so finding a shorter one is not worth the flashing.
+
+So after flashing a board, its first report is also the check that the flash took:
+the cloud's record should show the new version within a minute of it.
+
 ## 8. Tests
 
-`libs/build_and_test.bat` — 214 GoogleTest cases, ~5 s, run from **PowerShell or
+`libs/build_and_test.bat` — 216 GoogleTest cases, ~5 s, run from **PowerShell or
 cmd, not Git Bash** (the preset pins MSYS2 UCRT64 and Git Bash's environment leaks
 into it, killing every link step).
 
