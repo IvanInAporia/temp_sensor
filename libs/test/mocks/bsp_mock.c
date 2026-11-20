@@ -65,6 +65,7 @@ static uint32_t watchdog_last_ms;
 static uint32_t watchdog_longest_gap_ms;
 
 static uint32_t retained[BSP_RETAINED_WORDS];
+static uint32_t retained_at_power_on[BSP_RETAINED_WORDS];
 
 static int  sensor_recover_calls;
 static bool sensor_bus_stuck;
@@ -80,6 +81,7 @@ void bspMockReset(void)
     /* A power-on: what the retained words hold now is whatever the RAM came up
      * with, which on the bench is mostly zero. */
     memset(retained, 0, sizeof(retained));
+    memset(retained_at_power_on, 0, sizeof(retained_at_power_on));
 
     sensor_recover_calls = 0;
     sensor_bus_stuck     = false;
@@ -226,6 +228,11 @@ void bspMockSetRetained(uint8_t index, uint32_t value)
 uint32_t bspMockRetained(uint8_t index)
 {
     return BSP_Retained_Read(index);
+}
+
+uint32_t bspMockRetainedAtLastPowerOn(uint8_t index)
+{
+    return (index < BSP_RETAINED_WORDS) ? retained_at_power_on[index] : 0u;
 }
 
 /* --- Sleep ---------------------------------------------------------------- */
@@ -510,6 +517,7 @@ void BSP_Wifi_PowerOn(void)
     wifi_power_on_calls++;
     wifi_last_power_on_ms = now_ms;
     sag_covered_window    = sag_running;
+    memcpy(retained_at_power_on, retained, sizeof(retained));
 
     if (press_in_window)
     {

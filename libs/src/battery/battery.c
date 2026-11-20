@@ -148,17 +148,51 @@ Battery_State Battery_StateFromPercent(uint8_t percent)
  * the real one. */
 #define TREND_STEP_LIMIT_MV 60
 
-/* A cell in use never rises this much between two cycles; a charged cell
- * replacing a used one does. */
-#define NEW_CELL_RISE_MV 50u
+/* A cell in use never reads this far above its own average; a charged cell
+ * replacing a used one does. Four times the largest rise in the November 2026
+ * logs: two counts of noise, or a cell still recovering from a pairing window,
+ * both 7 mV. A swap for a cell less than this much better goes unnoticed, and
+ * the gauge then stays where the old cell left it until the new one gets
+ * there -- low, never high. */
+#define NEW_CELL_RISE_MV 30u
+
+/* ...on this many readings in a row. One alone is more likely a bad read. */
+#define NEW_CELL_READINGS 2u
 
 /* No AA rests above this: a fresh lithium cell is ~1.8 V, a NiMH off the
  * charger ~1.45 V. A resting reading above it is a bad reference read, not a
  * cell, and its window gives no sample. Two in a row would otherwise set the
  * trend to them -- and at 15 mV a window, a good cell would read damaged for
  * weeks. It also keeps every value downstream small enough for the trend's
- * 16-bit quarter-millivolts. */
+ * 16-bit quarter-millivolts and the gauge's 15 bits of sixteenths. */
 #define CELL_MAX_MV 2000u
+
+/* A cell's first readings, averaged plainly and shown as they come. Forty
+ * minutes: long enough for whoever put the cell in to have closed the case
+ * and walked away. */
+#define GAUGE_SETTLE_READINGS 8u
+
+/* After that each reading weighs 1 / (1 << GAUGE_FILTER_SHIFT) of the average:
+ * 1/16, ~80 minutes. A count of noise (~3.3 mV, on about one reading in four)
+ * then moves it ~0.2 mV. A cell falls a few millivolts a day, tens at the
+ * knee, so the average trails it by a fraction of a millivolt at most. */
+#define GAUGE_FILTER_SHIFT 4u
+
+/* The gauge's retained word: the average in the top 15 bits, then the
+ * percentage, the damaged flag, whether the cell has settled, and a check
+ * byte. */
+#define GAUGE_WORD_REST_SHIFT    17u
+#define GAUGE_WORD_PERCENT_SHIFT 10u
+#define GAUGE_WORD_PERCENT_MASK  0x7Fu
+#define GAUGE_WORD_DAMAGED       (1u << 9)
+#define GAUGE_WORD_SETTLED       (1u << 8)
+
+/* Mixed into the check, so a word of zeros -- what a power-on leaves -- does
+ * not carry its own check. Change it when the layout changes. */
+#define GAUGE_MAGIC 0xB5u
+
+_Static_assert(((uint32_t) CELL_MAX_MV << GAUGE_FILTER_SHIFT) < (1u << (32u - GAUGE_WORD_REST_SHIFT)),
+               "the averaged resting voltage does not fit its field of the retained word");
 
 /* Each pair counts for 1 / (1 << SAG_AVERAGE_SHIFT) of the running average:
  * 1/128, so ~22 ms at a pair every ~171 us. To be set from the DP 103 history.
@@ -409,7 +443,162 @@ bool Battery_IsDamaged(uint16_t collapse_mv)
     return collapse_mv >= DAMAGED_COLLAPSE_MV;
 }
 
-bool Battery_IsNewCell(uint16_t previous_rest_mv, uint16_t rest_mv)
+/* --- The gauge: what the app shows ------------------------------------------ */
+
+void Battery_GaugeReset(Battery_Gauge* gauge)
 {
-    return (previous_rest_mv != 0u) && ((uint32_t) rest_mv >= ((uint32_t) previous_rest_mv + NEW_CELL_RISE_MV));
+    gauge->rest_x16 = 0u;
+    gauge->readings = 0u;
+    gauge->rises    = 0u;
+    gauge->percent  = 0u;
+    gauge->damaged  = false;
+}
+
+uint16_t Battery_GaugeRestMv(const Battery_Gauge* gauge)
+{
+    return (uint16_t)((gauge->rest_x16 + (1u << (GAUGE_FILTER_SHIFT - 1u))) >> GAUGE_FILTER_SHIFT);
+}
+
+bool Battery_GaugeAddRest(Battery_Gauge* gauge, uint16_t rest_mv)
+{
+    if ((rest_mv == 0u) || (rest_mv > CELL_MAX_MV))
+    {
+        return false;
+    }
+
+    bool new_cell = false;
+
+    if ((gauge->readings != 0u) && (rest_mv >= (Battery_GaugeRestMv(gauge) + NEW_CELL_RISE_MV)))
+    {
+        gauge->rises++;
+
+        if (gauge->rises < NEW_CELL_READINGS)
+        {
+            /* Not into the average either: if the next reading is back where
+             * the cell was, this one was never the cell. */
+            return false;
+        }
+
+        Battery_GaugeReset(gauge);
+        new_cell = true;
+    }
+    else
+    {
+        gauge->rises = 0u;
+    }
+
+    uint16_t reading_x16 = (uint16_t)(rest_mv << GAUGE_FILTER_SHIFT);
+
+    if (gauge->readings < GAUGE_SETTLE_READINGS)
+    {
+        /* Settling: the plain average of the readings so far, so the first one
+         * counts for no more than the others. The average of the n - 1 before,
+         * n - 1 times, and this one, over n: at most 8 x 32000, so 32 bits
+         * with room to spare.
+         *
+         * Unsigned, and it has to stay so. The firmware links the unsigned
+         * divide already; the signed one is another 468 bytes of a flash that
+         * has not got them -- and the difference of two uint16_t, which is
+         * how this was first written, is an int. */
+        uint32_t before = (uint32_t) gauge->rest_x16 * gauge->readings;
+
+        gauge->readings++;
+        gauge->rest_x16 = (uint16_t)((before + reading_x16) / gauge->readings);
+    }
+    else
+    {
+        /* Settled: one step of the running average. In sixteenths the average
+         * is its own accumulator -- it gives up a sixteenth of itself, rounded,
+         * and takes the reading whole -- so a steady reading settles on itself
+         * exactly, and nothing smaller than a step is lost. */
+        gauge->readings = GAUGE_SETTLE_READINGS + 1u;
+        gauge->rest_x16 = (uint16_t)(gauge->rest_x16 - Battery_GaugeRestMv(gauge) + rest_mv);
+    }
+
+    return new_cell;
+}
+
+void Battery_GaugeUpdate(Battery_Gauge* gauge, uint16_t collapse_mv)
+{
+    uint8_t percent = Battery_UsablePercentFromMv(Battery_GaugeRestMv(gauge), collapse_mv);
+    bool    damaged = Battery_IsDamaged(collapse_mv);
+
+    if (gauge->readings <= GAUGE_SETTLE_READINGS)
+    {
+        /* Still settling, or nothing read yet: as they come. */
+        gauge->percent = percent;
+        gauge->damaged = damaged;
+        return;
+    }
+
+    if (percent < gauge->percent)
+    {
+        gauge->percent = percent;
+    }
+
+    if (damaged)
+    {
+        gauge->damaged = true;
+    }
+}
+
+uint8_t Battery_GaugePercent(const Battery_Gauge* gauge)
+{
+    return gauge->percent;
+}
+
+bool Battery_GaugeIsDamaged(const Battery_Gauge* gauge)
+{
+    return gauge->damaged;
+}
+
+/* The check byte of a retained word: the top byte of everything above it
+ * times an odd constant, which every bit below reaches. No run of eight equal
+ * bits in the constant, so no single wrong bit leaves it unchanged. */
+static uint8_t GaugeCheck(uint32_t word)
+{
+    return (uint8_t)((((word >> 8) * 0x9E3779B1u) >> 24) ^ GAUGE_MAGIC);
+}
+
+uint32_t Battery_GaugeStore(const Battery_Gauge* gauge)
+{
+    uint32_t word = ((uint32_t) gauge->rest_x16 << GAUGE_WORD_REST_SHIFT) |
+                    ((uint32_t) gauge->percent << GAUGE_WORD_PERCENT_SHIFT);
+
+    if (gauge->damaged)
+    {
+        word |= GAUGE_WORD_DAMAGED;
+    }
+
+    if (gauge->readings > GAUGE_SETTLE_READINGS)
+    {
+        word |= GAUGE_WORD_SETTLED;
+    }
+
+    return word | GaugeCheck(word);
+}
+
+bool Battery_GaugeRestore(uint32_t word, Battery_Gauge* gauge)
+{
+    uint16_t rest_x16 = (uint16_t)(word >> GAUGE_WORD_REST_SHIFT);
+    uint8_t  percent  = (uint8_t)((word >> GAUGE_WORD_PERCENT_SHIFT) & GAUGE_WORD_PERCENT_MASK);
+
+    Battery_GaugeReset(gauge);
+
+    /* No average means no reading was ever taken: nothing worth restoring,
+     * and what a word of zeros would claim if its check let it through. */
+    if (((uint8_t) word != GaugeCheck(word)) || (rest_x16 == 0u) || (percent > 100u))
+    {
+        return false;
+    }
+
+    gauge->rest_x16 = rest_x16;
+    gauge->percent  = percent;
+    gauge->damaged  = (word & GAUGE_WORD_DAMAGED) != 0u;
+
+    /* A cell that had not settled starts its settling again, with what it had
+     * so far as the first reading. How far it had got is not kept. */
+    gauge->readings = ((word & GAUGE_WORD_SETTLED) != 0u) ? (uint8_t)(GAUGE_SETTLE_READINGS + 1u) : 1u;
+
+    return true;
 }

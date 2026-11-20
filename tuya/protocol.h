@@ -38,7 +38,7 @@ Tuya is not responsible for the functional results of the MCU.
 #define PRODUCT_KEY "smeeba2wkiop1su7"    //The unique product identification generated after product is created on development platform
 
 #endif
-#define MCU_VER "1.0.0"         //User's software version, used for MCU firmware update. Modify for MCU update version.
+#define MCU_VER "1.1.0"         //User's software version, used for MCU firmware update. Modify for MCU update version.
 
 /*  Module working mode selection, only one of three. Anti-mis-touch mode is recommended. */
 //#define CONFIG_MODE     CONFIG_MODE_DEFAULT             //Default working mode

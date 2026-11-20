@@ -1013,43 +1013,7 @@ TEST(BatteryTest, ACellRestingBelow1210MvIsNeverDamagedWhateverItsSag)
 }
 
 // =========================================================================
-// A new cell
-// =========================================================================
-
-struct NewCellRow {
-    uint16_t    before_mv;
-    uint16_t    now_mv;
-    bool        new_cell;
-    const char* note;
-};
-
-const NewCellRow kNewCell[] = {
-    // before    now  new cell
-    {  1250,   1300,  true,  "a rise of exactly 50 mV" },
-    {  1250,   1299,  false, "49 mV" },
-    {  1290,   1400,  true,  "the failed Eneloop swapped for a cell off the charger" },
-    {  1240,   1322,  true,  "a used cell swapped for a rested, charged one" },
-    {  1286,   1310,  false, "a cell recovering a little" },
-    {  1300,   1290,  false, "a cell running down" },
-    {  1300,   1300,  false, "" },
-    {     0,   1300,  false, "no reading before: the first cycle after a reset" },
-    {  1300,      0,  false, "this reading failed" },
-    {  1290,   4000,  true,  "a bad reference read: a false alarm, which costs only the trend" },
-    {  4000,   1290,  false, "the reading after it" },
-    { 65535,  65535,  false, "no overflow at the top" },
-};
-
-TEST(BatteryTest, ANewCellIsARiseOf50MvOrMore)
-{
-    for (const NewCellRow& row : kNewCell)
-    {
-        EXPECT_EQ(row.new_cell, Battery_IsNewCell(row.before_mv, row.now_mv))
-            << row.before_mv << " mV, then " << row.now_mv << " mV: " << row.note;
-    }
-}
-
-// =========================================================================
-// Whole cells: what the app shows
+// Whole cells: what the sag makes of them
 // =========================================================================
 //
 // Every step at once: the collapse voltage of a window, the trend it seeds,
@@ -1209,6 +1173,771 @@ TEST(BatteryTest, TheFailedCellReadsEmptyAndDamagedFromItsSecondWindow)
         { 1290,       0,   70,   kHigh,   false }, // one window: the plain curve
         { 1290,    1290,    0,   kLow,    true  },
         { 1290,    1290,    0,   kLow,    true  },
+    });
+}
+
+// =========================================================================
+// The gauge: what the app shows
+// =========================================================================
+//
+// Battery_Gauge, fed the way the firmware feeds it: each cycle's resting
+// reading, then the collapse voltage the sag trend gives. Each table is one
+// cell, cycle by cycle -- a cycle is five minutes -- and each row is what the
+// app would show if that cycle reported.
+//
+// One reading is good to a count or two of the ADC, about 3.3 mV each, which
+// is why the rows wobble by 3 or 4 and 7 mV: the wobble of the November 2026
+// logs. "plain" is what the curve alone makes of the row's reading, which is
+// what the app showed until 2026-11-20.
+
+struct CycleRow {
+    uint16_t      rest_mv;     // this cycle's resting reading
+    uint16_t      collapse_mv; // from the sag trend, 0 for none
+    bool          new_cell;    // the reading was taken for a swapped cell
+    int           average_mv;  // the gauge's resting voltage
+    int           percent;     // DP 4
+    Battery_State level;       // DP 3
+    bool          damaged;     // DP 102
+    int           plain;       // the curve alone, for this reading
+    const char*   note;
+};
+
+void ExpectCycles(Battery_Gauge& gauge, std::initializer_list<CycleRow> rows)
+{
+    int cycle = 0;
+
+    for (const CycleRow& row : rows)
+    {
+        cycle++;
+
+        bool new_cell = Battery_GaugeAddRest(&gauge, row.rest_mv);
+        Battery_GaugeUpdate(&gauge, row.collapse_mv);
+
+        int percent = Battery_GaugePercent(&gauge);
+
+        EXPECT_EQ(row.new_cell, new_cell) << "cycle " << cycle << ": " << row.note;
+        EXPECT_EQ(row.average_mv, Battery_GaugeRestMv(&gauge)) << "cycle " << cycle << ": " << row.note;
+        EXPECT_EQ(row.percent, percent) << "cycle " << cycle << ": " << row.note;
+        EXPECT_EQ(row.level, Battery_StateFromPercent(static_cast<uint8_t>(percent)))
+            << "cycle " << cycle << ": " << row.note;
+        EXPECT_EQ(row.damaged, Battery_GaugeIsDamaged(&gauge)) << "cycle " << cycle << ": " << row.note;
+        EXPECT_EQ(row.plain, PercentAtRest(row.rest_mv)) << "cycle " << cycle << ": the table's own plain column";
+    }
+}
+
+// A cell that has just gone in: nothing read yet.
+Battery_Gauge NewCell()
+{
+    Battery_Gauge gauge;
+    Battery_GaugeReset(&gauge);
+    return gauge;
+}
+
+// A cell past its settling, resting steadily at `rest_mv`, with no sag
+// measured: nine readings, the ninth being the first one past the eight.
+Battery_Gauge SettledAt(uint16_t rest_mv)
+{
+    Battery_Gauge gauge = NewCell();
+
+    for (int i = 0; i < 9; i++)
+    {
+        Battery_GaugeAddRest(&gauge, rest_mv);
+        Battery_GaugeUpdate(&gauge, 0);
+    }
+
+    return gauge;
+}
+
+TEST(BatteryTest, ANewCellHasNothingToShowYet)
+{
+    Battery_Gauge gauge = NewCell();
+
+    EXPECT_EQ(0, Battery_GaugeRestMv(&gauge));
+    EXPECT_EQ(0, Battery_GaugePercent(&gauge));
+    EXPECT_FALSE(Battery_GaugeIsDamaged(&gauge));
+
+    // ...and showing it before the first reading changes nothing.
+    Battery_GaugeUpdate(&gauge, 0);
+
+    EXPECT_EQ(0, Battery_GaugePercent(&gauge));
+    EXPECT_FALSE(Battery_GaugeIsDamaged(&gauge));
+}
+
+TEST(BatteryTest, ACellsFirstEightReadingsAreAveragedPlainlyAndShownAsTheyCome)
+{
+    // Settling: each row's average is the plain mean of the readings so far,
+    // and the percentage follows it up as well as down. From the ninth
+    // reading on it is held.
+    Battery_Gauge gauge = NewCell();
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "the first reading, taken whole" },
+        { 1300,     0,     false,    1297,     77,   kHigh,  false,   80,  "the mean of two: up" },
+        { 1296,     0,     false,    1296,     76,   kHigh,  false,   76,  "of three: down" },
+        { 1300,     0,     false,    1297,     77,   kHigh,  false,   80,  "up again" },
+        { 1303,     0,     false,    1298,     78,   kHigh,  false,   83,  "" },
+        { 1300,     0,     false,    1299,     79,   kHigh,  false,   80,  "" },
+        { 1296,     0,     false,    1298,     78,   kHigh,  false,   76,  "" },
+        { 1300,     0,     false,    1298,     78,   kHigh,  false,   80,  "the eighth: the last one shown as it comes" },
+        { 1300,     0,     false,    1299,     78,   kHigh,  false,   80,  "the average is up a millivolt; the gauge is not" },
+        { 1284,     0,     false,    1298,     78,   kHigh,  false,   65,  "a reading 16 mV low moves the average 1 mV" },
+        { 1300,     0,     false,    1298,     78,   kHigh,  false,   80,  "" },
+    });
+}
+
+TEST(BatteryTest, OnceSettledEachReadingWeighsASixteenth)
+{
+    // A cell at 1300 mV whose readings step up 16 mV: the average takes a
+    // sixteenth of the gap each time -- 1 mV at first, then less -- and comes
+    // back the same way. The gauge holds through all of it.
+    Battery_Gauge gauge = SettledAt(1300);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1316,     0,     false,    1301,     80,   kHigh,  false,   96,  "1300 + 16/16" },
+        { 1316,     0,     false,    1302,     80,   kHigh,  false,   96,  "" },
+        { 1316,     0,     false,    1303,     80,   kHigh,  false,   96,  "" },
+        { 1316,     0,     false,    1304,     80,   kHigh,  false,   96,  "" },
+        { 1316,     0,     false,    1304,     80,   kHigh,  false,   96,  "the gap is under 16 mV now, the step under 1" },
+        { 1316,     0,     false,    1305,     80,   kHigh,  false,   96,  "" },
+        { 1300,     0,     false,    1305,     80,   kHigh,  false,   80,  "and back" },
+        { 1300,     0,     false,    1305,     80,   kHigh,  false,   80,  "" },
+        { 1300,     0,     false,    1304,     80,   kHigh,  false,   80,  "" },
+        { 1300,     0,     false,    1304,     80,   kHigh,  false,   80,  "" },
+    });
+}
+
+TEST(BatteryTest, ACountOrTwoOfNoiseDoesNotShow)
+{
+    // The front board in November 2026: resting at 1293 mV and read anywhere
+    // from 1286 to 1300. The plain column is what its log looks like.
+    Battery_Gauge gauge = SettledAt(1293);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1296,     0,     false,    1293,     73,   kHigh,  false,   76,  "a count high" },
+        { 1290,     0,     false,    1293,     73,   kHigh,  false,   70,  "a count low" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1286,     0,     false,    1293,     73,   kHigh,  false,   67,  "two counts low" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1296,     0,     false,    1293,     73,   kHigh,  false,   76,  "" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1290,     0,     false,    1293,     73,   kHigh,  false,   70,  "" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+        { 1300,     0,     false,    1293,     73,   kHigh,  false,   80,  "two counts high" },
+        { 1293,     0,     false,    1293,     73,   kHigh,  false,   73,  "" },
+    });
+}
+
+TEST(BatteryTest, ThePercentageOnlyGoesDown)
+{
+    // A settled cell at 1300 mV. Lower readings take the gauge down as the
+    // average follows them; higher ones bring the average back up and leave
+    // the gauge where it was.
+    Battery_Gauge gauge = SettledAt(1300);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1300,     0,     false,    1300,     80,   kHigh,  false,   80,  "" },
+        { 1290,     0,     false,    1299,     79,   kHigh,  false,   70,  "down with the average" },
+        { 1290,     0,     false,    1299,     79,   kHigh,  false,   70,  "" },
+        { 1300,     0,     false,    1299,     79,   kHigh,  false,   80,  "" },
+        { 1310,     0,     false,    1300,     79,   kHigh,  false,   90,  "the average is back at 1300; the gauge stays" },
+        { 1280,     0,     false,    1298,     78,   kHigh,  false,   62,  "" },
+        { 1280,     0,     false,    1297,     77,   kHigh,  false,   62,  "" },
+        { 1280,     0,     false,    1296,     76,   kHigh,  false,   62,  "" },
+        { 1300,     0,     false,    1296,     76,   kHigh,  false,   80,  "" },
+    });
+}
+
+TEST(BatteryTest, ASagTakesTheGaugeDownAndItStaysDownWhenTheSagGoes)
+{
+    // The healthy Eneloop at 1286 mV. Its collapse voltage moves the 0 %
+    // point, and the gauge with it; a trend that is lost again -- a reset
+    // clears it -- does not bring the gauge back. Nor does a sag that eases
+    // clear DP 102: once damaged, damaged until the cell is changed.
+    Battery_Gauge gauge = SettledAt(1286);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level    DP 102  plain
+        { 1286,     0,     false,    1286,     67,   kHigh,   false,   67,  "no sag measured yet: the plain curve" },
+        { 1286,  1137,     false,    1286,     63,   kHigh,   false,   67,  "the healthy cell's sag" },
+        { 1286,  1137,     false,    1286,     63,   kHigh,   false,   67,  "" },
+        { 1286,     0,     false,    1286,     63,   kHigh,   false,   67,  "the trend is gone, after a reset: held" },
+        { 1286,  1212,     false,    1286,     37,   kMiddle, true,    67,  "a sag past the damaged line" },
+        { 1286,  1137,     false,    1286,     37,   kMiddle, true,    67,  "it eases: both stay" },
+        { 1286,     0,     false,    1286,     37,   kMiddle, true,    67,  "and through a reset" },
+    });
+}
+
+TEST(BatteryTest, WhileACellSettlesItsSagIsShownAsItComesToo)
+{
+    // The 2026-11-05 cell: its first windows ran while it was still being
+    // seated and went as deep as the failed cell's. Inside the first eight
+    // readings that is shown and then taken back; nothing is latched.
+    Battery_Gauge gauge = NewCell();
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1286,     0,     false,    1286,     67,   kHigh,  false,   67,  "" },
+        { 1286,  1286,     false,    1286,      0,   kLow,   true,    67,  "two deep windows" },
+        { 1286,  1137,     false,    1286,     63,   kHigh,  false,   67,  "the trend comes back to the healthy sag" },
+    });
+}
+
+// --- A new cell ---------------------------------------------------------------
+//
+// A swap normally resets the MCU, and the power-on leaves no gauge to restore.
+// The 3.3 V rail's capacitors can carry the sleeping MCU through a quick one,
+// though, and then the readings are all there is to go by.
+
+TEST(BatteryTest, ANewCellIsTwoReadingsInARow30MvAboveTheAverage)
+{
+    // A used cell swapped for a better one.
+    Battery_Gauge gauge = SettledAt(1250);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level    DP 102  plain
+        { 1250,     0,     false,    1250,     38,   kMiddle, false,   38,  "the old cell" },
+        { 1280,     0,     false,    1250,     38,   kMiddle, false,   62,  "30 mV up, once: not yet, and not averaged in" },
+        { 1280,     0,     true,     1280,     62,   kHigh,   false,   62,  "twice: a new cell, starting from this reading" },
+        { 1284,     0,     false,    1282,     64,   kHigh,   false,   65,  "and settling like any new cell: the mean of two" },
+    });
+}
+
+TEST(BatteryTest, ARiseOf29MvIsNotANewCell)
+{
+    // One millivolt short, however often. The readings go into the average,
+    // which climbs towards them, and the gauge stays where the old cell left
+    // it: low, never high. A swap for a cell this little better is the one
+    // the gauge cannot see.
+    Battery_Gauge gauge = SettledAt(1250);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level    DP 102  plain
+        { 1279,     0,     false,    1252,     38,   kMiddle, false,   61,  "29 mV above 1250" },
+        { 1279,     0,     false,    1254,     38,   kMiddle, false,   61,  "" },
+        { 1280,     0,     false,    1255,     38,   kMiddle, false,   62,  "26 mV above the average by now" },
+        { 1250,     0,     false,    1255,     38,   kMiddle, false,   38,  "" },
+        { 1280,     0,     false,    1256,     38,   kMiddle, false,   62,  "" },
+        { 1280,     0,     false,    1258,     38,   kMiddle, false,   62,  "" },
+        { 1280,     0,     false,    1259,     38,   kMiddle, false,   62,  "" },
+    });
+}
+
+TEST(BatteryTest, WhatIsNotAReadingChangesNothing)
+{
+    // A lone high reading, a read the BSP could not make (0), a bad reference
+    // read (above 2 V: no AA rests there). None of them moves the average or
+    // the gauge, and the last two do not even count as "not a rise": a new
+    // cell's two readings may have one of them in between.
+    Battery_Gauge gauge = SettledAt(1250);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level    DP 102  plain
+        { 1400,     0,     false,    1250,     38,   kMiddle, false,  100,  "150 mV up, once" },
+        { 1250,     0,     false,    1250,     38,   kMiddle, false,   38,  "and back: it was never the cell" },
+        { 1250,     0,     false,    1250,     38,   kMiddle, false,   38,  "" },
+        { 4000,     0,     false,    1250,     38,   kMiddle, false,  100,  "a bad reference read" },
+        { 4000,     0,     false,    1250,     38,   kMiddle, false,  100,  "two in a row: still not a cell" },
+        { 2001,     0,     false,    1250,     38,   kMiddle, false,  100,  "the lowest that is not a reading" },
+        { 1250,     0,     false,    1250,     38,   kMiddle, false,   38,  "" },
+        {    0,     0,     false,    1250,     38,   kMiddle, false,    0,  "the read failed: the gauge does not read flat" },
+        {    0,     0,     false,    1250,     38,   kMiddle, false,    0,  "" },
+        { 1250,     0,     false,    1250,     38,   kMiddle, false,   38,  "" },
+        { 1400,     0,     false,    1250,     38,   kMiddle, false,  100,  "the first of two..." },
+        {    0,     0,     false,    1250,     38,   kMiddle, false,    0,  "...a failed read in between..." },
+        { 1400,     0,     true,     1400,    100,   kHigh,   false,  100,  "...and the second: a new cell" },
+    });
+}
+
+TEST(BatteryTest, ACellSeatedBadlyAtFirstStartsOver)
+{
+    // The first reading taken while the cell was still going in. The plain
+    // mean would carry it for all eight readings; two good ones in a row
+    // count as a new cell instead, and it is gone.
+    Battery_Gauge gauge = NewCell();
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level  DP 102  plain
+        { 1180,     0,     false,    1180,     11,   kLow,  false,   11,  "a poor contact" },
+        { 1320,     0,     false,    1180,     11,   kLow,  false,  100,  "" },
+        { 1320,     0,     true,     1320,    100,   kHigh, false,  100,  "" },
+        { 1320,     0,     false,    1320,    100,   kHigh, false,  100,  "" },
+    });
+}
+
+TEST(BatteryTest, ANewCellDropsTheOldOnesDamagedFlag)
+{
+    Battery_Gauge gauge = SettledAt(1290);
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level  DP 102  plain
+        { 1290,  1290,     false,    1290,      0,   kLow,  true,    70,  "the failed Eneloop" },
+        { 1400,  1290,     false,    1290,      0,   kLow,  true,   100,  "" },
+        { 1400,     0,     true,     1400,    100,   kHigh, false,  100,  "the caller has reset the trend with it" },
+    });
+}
+
+TEST(BatteryTest, TheTopOfTheRangeIsStillAReading)
+{
+    // 2000 mV is, 2001 is not; and at 2000 the average is at the top of its
+    // 15 bits of sixteenths without running over.
+    Battery_Gauge gauge = SettledAt(2000);
+
+    EXPECT_EQ(2000, Battery_GaugeRestMv(&gauge));
+    EXPECT_EQ(100, Battery_GaugePercent(&gauge));
+
+    for (int i = 0; i < 100; i++)
+    {
+        EXPECT_FALSE(Battery_GaugeAddRest(&gauge, 2000));
+        ASSERT_EQ(2000, Battery_GaugeRestMv(&gauge));
+    }
+}
+
+// --- A day of a real log --------------------------------------------------------
+//
+// The roof board on 2026-11-19, report by report. "logged" is what the app
+// showed, and the reading is the lowest resting voltage the curve gives that
+// percentage for. The cell sat on the High / Middle line all day: the log
+// crosses it 14 times, the gauge once.
+//
+// The firmware feeds the gauge every cycle, not only the 43 that reported, so
+// on the board the average is smoother than here.
+
+struct LogRow {
+    const char*   time;
+    uint16_t      rest_mv;
+    int           logged;       // DP 4 as logged
+    Battery_State logged_level; // DP 3 as logged
+    int           average_mv;
+    int           percent;      // DP 4 from the gauge
+    Battery_State level;        // DP 3 from the gauge
+};
+
+const LogRow kRoofLog[] = {
+    //  time     rest  logged           average  gauge
+    { "00:03",  1277,   60,  kMiddle,   1280,     62,  kHigh   },
+    { "00:34",  1281,   63,  kHigh,     1280,     62,  kHigh   },
+    { "02:00",  1281,   63,  kHigh,     1280,     62,  kHigh   },
+    { "02:30",  1281,   63,  kHigh,     1280,     62,  kHigh   },
+    { "03:26",  1277,   60,  kMiddle,   1280,     62,  kHigh   },
+    { "04:21",  1277,   60,  kMiddle,   1280,     62,  kHigh   },
+    { "05:07",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "06:53",  1274,   57,  kMiddle,   1279,     61,  kHigh   },
+    { "07:59",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "08:30",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "09:00",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "09:30",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "10:01",  1281,   63,  kHigh,     1279,     61,  kHigh   },
+    { "10:21",  1277,   60,  kMiddle,   1279,     61,  kHigh   },
+    { "10:31",  1281,   63,  kHigh,     1279,     61,  kHigh   },
+    { "10:41",  1281,   63,  kHigh,     1279,     61,  kHigh   },
+    { "10:51",  1274,   57,  kMiddle,   1279,     61,  kHigh   },
+    { "11:06",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "11:47",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "12:02",  1281,   63,  kHigh,     1279,     60,  kMiddle },
+    { "12:32",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "13:02",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "13:32",  1274,   57,  kMiddle,   1278,     60,  kMiddle },
+    { "14:12",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "15:07",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "15:48",  1281,   63,  kHigh,     1278,     60,  kMiddle },
+    { "16:18",  1284,   65,  kHigh,     1279,     60,  kMiddle },
+    { "16:28",  1281,   63,  kHigh,     1279,     60,  kMiddle },
+    { "16:58",  1284,   65,  kHigh,     1279,     60,  kMiddle },
+    { "17:18",  1284,   65,  kHigh,     1279,     60,  kMiddle },
+    { "17:38",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "17:58",  1281,   63,  kHigh,     1279,     60,  kMiddle },
+    { "18:29",  1280,   62,  kHigh,     1279,     60,  kMiddle },
+    { "18:59",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "19:29",  1280,   62,  kHigh,     1279,     60,  kMiddle },
+    { "19:59",  1274,   57,  kMiddle,   1279,     60,  kMiddle },
+    { "20:30",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "21:00",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "21:30",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "22:01",  1277,   60,  kMiddle,   1279,     60,  kMiddle },
+    { "22:31",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+    { "23:01",  1274,   57,  kMiddle,   1278,     60,  kMiddle },
+    { "23:32",  1277,   60,  kMiddle,   1278,     60,  kMiddle },
+};
+
+TEST(BatteryTest, ADayOfTheRoofBoardsLog)
+{
+    // Settled at 1280 mV, 62 %: the day before's median.
+    Battery_Gauge gauge = SettledAt(1280);
+
+    int logged_rises = 0, logged_crossings = 0, rises = 0, crossings = 0;
+    int logged_before = kRoofLog[0].logged, before = 62;
+    Battery_State logged_level_before = kRoofLog[0].logged_level, level_before = kHigh;
+
+    for (const LogRow& row : kRoofLog)
+    {
+        // The table's own columns agree: the reading gives the logged values.
+        ASSERT_EQ(row.logged, PercentAtRest(row.rest_mv)) << row.time;
+        ASSERT_EQ(row.logged_level, Battery_StateFromPercent(static_cast<uint8_t>(row.logged))) << row.time;
+
+        EXPECT_FALSE(Battery_GaugeAddRest(&gauge, row.rest_mv)) << row.time;
+        Battery_GaugeUpdate(&gauge, 0);
+
+        int           percent = Battery_GaugePercent(&gauge);
+        Battery_State level   = Battery_StateFromPercent(static_cast<uint8_t>(percent));
+
+        EXPECT_EQ(row.average_mv, Battery_GaugeRestMv(&gauge)) << row.time;
+        EXPECT_EQ(row.percent, percent) << row.time;
+        EXPECT_EQ(row.level, level) << row.time;
+
+        logged_rises     += (row.logged > logged_before) ? 1 : 0;
+        logged_crossings += (row.logged_level != logged_level_before) ? 1 : 0;
+        rises            += (percent > before) ? 1 : 0;
+        crossings        += (level != level_before) ? 1 : 0;
+
+        logged_before       = row.logged;
+        logged_level_before = row.logged_level;
+        before              = percent;
+        level_before        = level;
+    }
+
+    EXPECT_EQ(14, logged_rises);
+    EXPECT_EQ(14, logged_crossings);
+    EXPECT_EQ(0, rises);
+    EXPECT_EQ(1, crossings);
+}
+
+// --- What no table can list ---------------------------------------------------
+
+// The wobble of the logs, the same every run: of every 100 readings about 70
+// are right, 13 a count (3 mV) off each way and 2 two counts (7 mV) off each
+// way.
+struct Wobble {
+    uint32_t state = 12345;
+
+    int Next()
+    {
+        state = state * 1664525u + 1013904223u;
+
+        uint32_t roll = (state >> 16) % 100u;
+
+        if (roll < 70u) return 0;
+        if (roll < 83u) return 3;
+        if (roll < 96u) return -3;
+        if (roll < 98u) return 7;
+        return -7;
+    }
+};
+
+TEST(BatteryTest, NoiseNeverMovesTheGaugeUpAndCostsItTwoPercentAtMost)
+{
+    // Every resting voltage on the curve, for a thousand cycles each -- three
+    // and a half days. A gauge that only goes down ends at the lowest its
+    // average got to, so noise does cost something: this is how much.
+    Wobble wobble;
+
+    for (uint16_t true_mv = 1090; true_mv <= 1340; true_mv++)
+    {
+        Battery_Gauge gauge = SettledAt(true_mv);
+
+        int start    = Battery_GaugePercent(&gauge);
+        int previous = start;
+
+        ASSERT_EQ(PercentAtRest(true_mv), start);
+
+        for (int cycle = 0; cycle < 1000; cycle++)
+        {
+            ASSERT_FALSE(Battery_GaugeAddRest(&gauge, static_cast<uint16_t>(true_mv + wobble.Next())));
+            Battery_GaugeUpdate(&gauge, 0);
+
+            int percent = Battery_GaugePercent(&gauge);
+
+            ASSERT_LE(percent, previous) << "went up at " << true_mv << " mV, cycle " << cycle;
+            ASSERT_LE(std::abs(Battery_GaugeRestMv(&gauge) - true_mv), 2) << "at " << true_mv << " mV, cycle " << cycle;
+
+            previous = percent;
+        }
+
+        EXPECT_GE(previous, start - 2) << "at " << true_mv << " mV";
+    }
+}
+
+TEST(BatteryTest, ACellRunningDownIsFollowedAllTheWayAndNeverUpwards)
+{
+    // From off the charger to flat at 1 mV every 100 cycles, about 3 mV a day
+    // as in the logs, with the same wobble. The gauge never rises, never reads
+    // more than the cell has, and trails the plain curve of the true voltage
+    // by the cost of the noise at most.
+    Wobble        wobble;
+    Battery_Gauge gauge    = SettledAt(1340);
+    int           previous = Battery_GaugePercent(&gauge);
+
+    for (uint16_t true_mv = 1340; true_mv >= 1090; true_mv--)
+    {
+        for (int cycle = 0; cycle < 100; cycle++)
+        {
+            ASSERT_FALSE(Battery_GaugeAddRest(&gauge, static_cast<uint16_t>(true_mv + wobble.Next())));
+            Battery_GaugeUpdate(&gauge, 0);
+
+            int percent = Battery_GaugePercent(&gauge);
+
+            ASSERT_LE(percent, previous) << "went up at " << true_mv << " mV";
+            ASSERT_LE(percent, PercentAtRest(static_cast<uint16_t>(true_mv + 1))) << "reads high at " << true_mv << " mV";
+            ASSERT_GE(percent, PercentAtRest(true_mv) - 2) << "reads low at " << true_mv << " mV";
+
+            previous = percent;
+        }
+    }
+
+    EXPECT_EQ(0, previous);
+}
+
+TEST(BatteryTest, ASteadyReadingSettlesOnItselfExactly)
+{
+    // From anywhere: the average loses nothing to rounding, in either
+    // direction, so there is no reading it stalls short of.
+    for (int from_mv : { 1100, 1250, 1400 })
+    {
+        for (int to_mv = from_mv - 29; to_mv <= from_mv + 29; to_mv++)
+        {
+            Battery_Gauge gauge = SettledAt(static_cast<uint16_t>(from_mv));
+
+            for (int cycle = 0; cycle < 200; cycle++)
+            {
+                ASSERT_FALSE(Battery_GaugeAddRest(&gauge, static_cast<uint16_t>(to_mv)));
+            }
+
+            ASSERT_EQ(to_mv, Battery_GaugeRestMv(&gauge)) << "from " << from_mv << " mV";
+        }
+    }
+}
+
+// --- Across a reset -------------------------------------------------------------
+//
+// The gauge is kept in one retained word, so the Reset button, the watchdog
+// and flashing leave what the app shows alone. A power-on leaves the word at
+// zero, and that is how a new cell starts from nothing.
+
+struct StoredRow {
+    const char* cell;
+    uint16_t    rest_x16;
+    int         readings; // before the reset
+    int         percent;
+    bool        damaged;
+    int         readings_after; // after it
+};
+
+const StoredRow kStored[] = {
+    //                                                 1/16 mV  readings   %   DP 102  readings after
+    { "settled at 1293 mV",                             20688,     9,      73,  false,  9 },
+    { "settled, the average between two millivolts",    20695,     9,      73,  false,  9 },
+    { "settled, held below what its average reads",     20800,     9,      63,  false,  9 },
+    { "settled, damaged, empty",                        20640,     9,       0,  true,   9 },
+    { "settled, damaged, not yet empty",                20576,     9,      37,  true,   9 },
+    { "settled and full, off the charger",              22400,     9,     100,  false,  9 },
+    { "settled at the top of the range, 2000 mV",       32000,     9,     100,  false,  9 },
+    { "settled and flat",                               17000,     9,       0,  false,  9 },
+    { "the lowest average there is",                        1,     9,       0,  false,  9 },
+    { "on its first reading: settling starts again",    20688,     1,      73,  false,  1 },
+    { "on its eighth: again from the first",            20775,     8,      78,  false,  1 },
+    { "settling, read as damaged so far",               20576,     3,       0,  true,   1 },
+};
+
+Battery_Gauge Make(const StoredRow& row)
+{
+    Battery_Gauge gauge = NewCell();
+
+    gauge.rest_x16 = row.rest_x16;
+    gauge.readings = static_cast<uint8_t>(row.readings);
+    gauge.percent  = static_cast<uint8_t>(row.percent);
+    gauge.damaged  = row.damaged;
+
+    return gauge;
+}
+
+TEST(BatteryTest, AGaugeComesBackAsItWasStored)
+{
+    for (const StoredRow& row : kStored)
+    {
+        Battery_Gauge stored = Make(row);
+        stored.rises = 1; // not kept: a rise does not carry over a reset
+
+        Battery_Gauge back = SettledAt(1111);
+        back.rises = 1;
+
+        ASSERT_TRUE(Battery_GaugeRestore(Battery_GaugeStore(&stored), &back)) << row.cell;
+
+        EXPECT_EQ(row.rest_x16, back.rest_x16) << row.cell;
+        EXPECT_EQ(row.percent, back.percent) << row.cell;
+        EXPECT_EQ(row.damaged, back.damaged) << row.cell;
+        EXPECT_EQ(row.readings_after, back.readings) << row.cell;
+        EXPECT_EQ(0, back.rises) << row.cell;
+    }
+}
+
+TEST(BatteryTest, EveryGaugeThereIsComesBackAsItWasStored)
+{
+    for (uint32_t rest_x16 = 1; rest_x16 <= 32000; rest_x16 += 7)
+    {
+        for (int percent = 0; percent <= 100; percent++)
+        {
+            for (int flags = 0; flags < 4; flags++)
+            {
+                Battery_Gauge stored = NewCell();
+                stored.rest_x16 = static_cast<uint16_t>(rest_x16);
+                stored.readings = (flags & 1) ? 9 : 5;
+                stored.percent  = static_cast<uint8_t>(percent);
+                stored.damaged  = (flags & 2) != 0;
+
+                Battery_Gauge back;
+
+                ASSERT_TRUE(Battery_GaugeRestore(Battery_GaugeStore(&stored), &back));
+                ASSERT_EQ(stored.rest_x16, back.rest_x16);
+                ASSERT_EQ(stored.percent, back.percent);
+                ASSERT_EQ(stored.damaged, back.damaged);
+                ASSERT_EQ((flags & 1) ? 9 : 1, back.readings);
+            }
+        }
+    }
+}
+
+TEST(BatteryTest, AWordThatHoldsNoGaugeIsANewCell)
+{
+    Battery_Gauge settled = SettledAt(1293);
+    Battery_Gauge empty   = NewCell();
+
+    const uint32_t good = Battery_GaugeStore(&settled);
+
+    struct Row {
+        const char* what;
+        uint32_t    word;
+    };
+
+    const Row rows[] = {
+        { "zero, as a power-on leaves it",                             0x00000000 },
+        { "all ones",                                                  0xFFFFFFFF },
+        { "a gauge stored before its first reading",                   Battery_GaugeStore(&empty) },
+        { "one bit off in the check byte",                             good ^ 0x00000001 },
+        { "one bit off in the average",                                good ^ 0x00020000 },
+        { "one bit off in the percentage",                             good ^ 0x00000400 },
+        { "the damaged flag flipped",                                  good ^ 0x00000200 },
+        { "the settled flag flipped",                                  good ^ 0x00000100 },
+    };
+
+    for (const Row& row : rows)
+    {
+        Battery_Gauge gauge = SettledAt(1250);
+        gauge.damaged = true;
+        gauge.rises   = 1;
+
+        EXPECT_FALSE(Battery_GaugeRestore(row.word, &gauge)) << row.what;
+
+        // ...and left as a cell nothing is known about.
+        EXPECT_EQ(0, gauge.rest_x16) << row.what;
+        EXPECT_EQ(0, gauge.readings) << row.what;
+        EXPECT_EQ(0, gauge.rises) << row.what;
+        EXPECT_EQ(0, gauge.percent) << row.what;
+        EXPECT_FALSE(gauge.damaged) << row.what;
+    }
+}
+
+TEST(BatteryTest, NoSingleWrongBitGetsPastTheGaugesCheck)
+{
+    for (const StoredRow& row : kStored)
+    {
+        Battery_Gauge stored = Make(row);
+
+        const uint32_t good = Battery_GaugeStore(&stored);
+
+        for (int bit = 0; bit < 32; bit++)
+        {
+            Battery_Gauge back;
+            EXPECT_FALSE(Battery_GaugeRestore(good ^ (1u << bit), &back)) << row.cell << ", bit " << bit;
+        }
+    }
+}
+
+TEST(BatteryTest, WhatTheOldFirmwareLeftInTheWordIsGoneByTheSecondReading)
+{
+    // Until 2026-11-20 this retained word was the diagnostic record's: its
+    // pairing fields in the low three bytes, the top byte zero. Flashing keeps
+    // the power on, so that is what the first run of this firmware finds
+    // there. One such word in 256 gets past the check byte by chance -- but
+    // as an average of 8 mV at most, so the cell's own readings are taken for
+    // a new cell at once, and the gauge starts over.
+    int taken_for_a_gauge = 0;
+
+    for (uint32_t pairings = 0; pairings <= 255; pairings++)
+    {
+        for (uint32_t outcome = 0; outcome <= 5; outcome++)
+        {
+            for (uint32_t sends = 0; sends <= 3; sends++)
+            {
+                Battery_Gauge gauge;
+
+                if (Battery_GaugeRestore((pairings << 16) | (outcome << 8) | sends, &gauge))
+                {
+                    taken_for_a_gauge++;
+                    ASSERT_LE(Battery_GaugeRestMv(&gauge), 8);
+                }
+
+                Battery_GaugeAddRest(&gauge, 1290);
+                Battery_GaugeUpdate(&gauge, 0);
+                Battery_GaugeAddRest(&gauge, 1290);
+                Battery_GaugeUpdate(&gauge, 0);
+
+                ASSERT_EQ(1290, Battery_GaugeRestMv(&gauge)) << pairings << " " << outcome << " " << sends;
+                ASSERT_EQ(70, Battery_GaugePercent(&gauge)) << pairings << " " << outcome << " " << sends;
+                ASSERT_FALSE(Battery_GaugeIsDamaged(&gauge)) << pairings << " " << outcome << " " << sends;
+            }
+        }
+    }
+
+    EXPECT_EQ(24, taken_for_a_gauge); // of 6144; at 0 this test would have nothing to show
+}
+
+TEST(BatteryTest, APercentagePast100IsNotAGauge)
+{
+    // Seven bits hold up to 127. With its check byte right, such a word is
+    // still not something the gauge ever stored.
+    for (int percent = 101; percent <= 127; percent++)
+    {
+        Battery_Gauge stored = SettledAt(1293);
+        stored.percent = static_cast<uint8_t>(percent);
+
+        Battery_Gauge back;
+        EXPECT_FALSE(Battery_GaugeRestore(Battery_GaugeStore(&stored), &back)) << percent;
+    }
+}
+
+TEST(BatteryTest, ARestoredCellCarriesOnWhereItWas)
+{
+    // Settled: the first reading after the reset is one more step of the
+    // average, and the gauge is still held.
+    Battery_Gauge before = SettledAt(1293);
+    Battery_Gauge gauge;
+
+    ASSERT_TRUE(Battery_GaugeRestore(Battery_GaugeStore(&before), &gauge));
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1309,     0,     false,    1294,     73,   kHigh,  false,   89,  "a sixteenth of 16 mV; the gauge held" },
+        { 1293,     0,     false,    1294,     73,   kHigh,  false,   73,  "" },
+    });
+
+    // Still settling: what it had counts as the first of eight again.
+    before = NewCell();
+    Battery_GaugeAddRest(&before, 1293);
+    Battery_GaugeAddRest(&before, 1293);
+    Battery_GaugeAddRest(&before, 1293);
+    Battery_GaugeUpdate(&before, 0);
+
+    ASSERT_TRUE(Battery_GaugeRestore(Battery_GaugeStore(&before), &gauge));
+
+    ExpectCycles(gauge, {
+        // rest  collapse  new cell  average  gauge  level   DP 102  plain
+        { 1309,     0,     false,    1301,     81,   kHigh,  false,   89,  "the mean of two, and shown as it comes" },
+        { 1293,     0,     false,    1298,     78,   kHigh,  false,   73,  "of three" },
     });
 }
 

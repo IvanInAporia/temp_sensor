@@ -376,8 +376,10 @@ every real line does.
 - **Sent only when there is something to say**: after a reset, a pairing window,
   or failed windows or sensor reads. An ordinary report leaves DP 104 out.
 - **It survives every reset but a power-on.** It is saved at the end of every
-  cycle to four of the RTC's backup registers (`BSP_Retained_*`), with a
-  checksum that turns away what a power-on leaves there. The report after the
+  cycle to three of the RTC's backup registers (`BSP_Retained_*`), with a
+  check byte that turns away what a power-on leaves there. (It had all four and a
+  32-bit checksum until 2026-11-20, when the battery gauge needed the fourth.
+  The byte still catches any single wrong bit.) The report after the
   Reset button is the one that most needs to say what came before it.
 - **The platform needs the DP**: ID 104, identifier `diagnostics`, String,
   report only (`tuya/protocol.h`). `tools/tuya_logs` shows it as the `diag`
@@ -581,10 +583,9 @@ Costs of the pairing:
 - A cell that goes deep only on every other window reads as its better windows.
   Its deep ones still show in DP 101.
 
-The trend lives in RAM and is cleared on reset. A swap the MCU rides through on the
-3.3 V rail's ~100 µF is caught by the resting voltage rising 50 mV or more since the
-last cycle, which a cell in use never does. That also clears DP 101's carried
-minimum.
+The trend lives in RAM and is cleared on reset, and the cell's next two windows
+measure it again. A new cell clears it too, along with DP 101's and DP 103's carried
+minimums (see "What the app shows" below for how a new cell is told).
 
 **Percentage.** The 0 % point moves up from 1.10 V to Vc + 50 mV, and the curve above
 it is stretched back over 0–100. So a full cell still reads 100, and 0 % arrives
@@ -594,13 +595,100 @@ plain curve's 67 %. The failed cell reads 0 %, Low.
 **DP 102 `battery_damaged`** is true from a trend of 1210 mV up, midway between the
 two cells. Vc never exceeds the resting voltage, so only a cell still resting at
 1.21 V or more can trip it: an ordinary cell running flat reads empty, not damaged.
-It is sent false as well, so a good cell clears it in the app. Recharging doesn't
+It is sent false as well, so a new cell clears it in the app. Recharging doesn't
 hide a bad cell. If the failed cell kept its resistance at 1.39 V, it would sag to
 only ~0.97 V, about what the healthy cell does today, yet still collapse at ~1.28 V.
 The minimum alone can't tell the two apart.
 
 **The DP has to exist on the Tuya platform:** ID 102, identifier `battery_damaged`,
 Bool, report only.
+
+### What the app shows: averaged, and only downwards
+
+Since 2026-11-20 the percentage only goes down until the cell is changed, and so
+does the level derived from it; the damaged flag only comes on
+(`Battery_Gauge` in [`battery.h`](../libs/src/battery/battery.h)).
+
+**Why.** One resting reading is a single 10-bit conversion of the cell and one of
+VREFINT. A count of either is about 3.3 mV, and the plateau of the curve turns that
+into 3–4 %. The cloud logs of 14–20 November 2026, six boards:
+
+| Board | Reports | Went up | Daily spread | Over the 6 days |
+|---|---|---|---|---|
+| office | 83 | 17 | 4–10 % | 89 → 79 |
+| bedroom | 48 | 6 | 0–7 % | 100 → 87 |
+| kitchen | 59 | 13 | 0–7 % | 95 → 91 |
+| garden | 162 | 28 | 3–7 % | 100 → 94 |
+| roof | 267 | 74 | 5–9 % | 70 → 60 |
+| front | 253 | 64 | 6–10 % | 76 → 73 |
+
+- Set against a rolling median, every reading sat exactly 0, ±3.5 or −7 mV off it:
+  whole counts. The cells themselves fell 1–3 mV a day, less than one count.
+- Temperature had no part in it (0.15 mV/°C at most, on boards swinging 15 °C a
+  day), nor the time since the last window (under 0.5 mV from five minutes on).
+- The one real effect: a reading taken seconds after a pairing window or a reset is
+  about 7 mV low.
+- The roof board sat on the 60 % line and crossed between High and Middle 14 times
+  a day.
+
+**How.**
+
+- **Every cycle's reading goes into an average**, not only the readings of cycles
+  that report: 288 a day instead of 10–50. Each one weighs 1/16, about 80 minutes,
+  which takes a count of noise down to ~0.2 mV. The average is kept in sixteenths of
+  a millivolt, so nothing smaller than a step is lost and a steady reading settles
+  on itself exactly.
+- **The shown percentage is the lower of what was shown and what the average now
+  gives**, sag and all. The level (DP 3) comes from the shown percentage, so it
+  cannot alternate on a threshold. DP 102, once on, stays on.
+- **A new cell settles for its first 8 readings**, 40 minutes. Those are averaged
+  plainly and shown as they come, up as well as down, flag included: a cell still
+  being seated reads low and sags deep, and that must not be what stays.
+- **A reading of 0 (the read failed) or above 2 V (a bad reference read) is not a
+  reading.** The report shows the gauge as it stood. Before, a failed read showed
+  0 % for one report; now that would be a 0 % the gauge could never take back.
+- **The window's sag is still set against that cycle's own reading**, not the
+  average. The sag is hundreds of millivolts when it matters.
+
+**A new cell** is the only thing that lets the percentage rise or the flag clear:
+
+- **A power-on.** The gauge lives in the fourth retained word (`BSP_Retained_*`),
+  which the Reset button, the watchdog and flashing leave alone and a power-on
+  zeroes. The word is written every cycle before the module is powered, so no
+  reset comes back to a gauge older than the one the cloud last saw.
+- **Two readings in a row 30 mV or more above the average**, for a swap quick
+  enough that the 3.3 V rail's ~100 µF carries the sleeping MCU through it (about
+  4 s at the sleep current). The largest rise the logs show on a cell in use is
+  7 mV. One high reading alone changes nothing and is kept out of the average. This
+  replaces the earlier rule of 50 mV since the previous cycle.
+
+**What it costs.**
+
+- **Up to 2 % low.** A gauge that only goes down ends at the lowest its average got
+  to, so the noise that is left shows as a small permanent under-read
+  (`NoiseNeverMovesTheGaugeUpAndCostsItTwoPercentAtMost`).
+- **A real drop shows about an hour late.**
+- **A contact bounce that powers the MCU off counts as a new cell.** The percentage
+  may step up by that 1–2 % afterwards.
+- **A quick swap for a cell less than 30 mV better is not noticed.** The gauge
+  stays where the old cell left it until the new one gets there: low, never high.
+- **A damaged flag, or a 0 % the sag caused, does not clear when the sag eases.**
+  Take the cell out and put it back. That is also the fix for the poor contact
+  that most likely caused it.
+- **A reset inside the 40 minutes starts the settling again.** How far it had got
+  is not kept.
+- **On the first run after flashing over the earlier firmware**, the fourth retained
+  word still holds what the diagnostic record kept there. About one such word in
+  256 passes for a gauge, with an average of 8 mV at most, so the cell's own
+  readings are taken for a new cell on the second cycle and the gauge starts over.
+  The report at boot can show a wrong percentage that once.
+
+**What it does not fix** is the curve (§10): a fresh cell still falls from 100 to
+about 87 % in its first week, as the bedroom board did.
+
+A replay of the roof board's 2026-11-19 log through the gauge
+(`ADayOfTheRoofBoardsLog` in `battery_test`): the log goes up 14 times and crosses
+the High/Middle line 14 times; the gauge goes 62 → 61 → 60 and crosses once.
 
 ## 6. Flash and RAM
 
@@ -620,14 +708,26 @@ Current figures (Debug, `-Os -flto`):
 
 ```
    text    data     bss     dec     hex
-  15920       8    1768   17696    4520
+  16260       8    1768   18036    4674
 ```
 
 `bss` includes the linker script's 1024-byte `._user_heap_stack` reservation, so
 static RAM is ~752 bytes and the stack has ~1290 available. **Flash holds `text`
-plus `data`: 15,928 of 16,384 bytes, leaving ~456. Release (without
-`DEBUG`/`NO_SLEEP`) is 36 bytes bigger: 15,956 + 8, leaving ~420.** (When
+plus `data`: 16,268 of 16,384 bytes, leaving 116. Release (without
+`DEBUG`/`NO_SLEEP`) is 40 bytes bigger: 16,300 + 8, leaving 76.** (When
 `-Os` gave 12.5 KB, the same tree at `-O2` was 13.6 KB, so `-O2` no longer fits.)
+
+On 2026-11-20, from 15,920 + 8: the battery gauge that only goes down (§5, "What
+the app shows") cost 340 bytes, nearly all of it inlined into `main`: the average,
+the new-cell rule, the retained word and its check, and the diagnostic record's
+check byte in place of its checksum word. **The next feature has to free its room
+first**; the candidates are still the ones below.
+
+It was 828 at first, and did not link. 468 of that was libgcc's signed divide,
+pulled in by one line: the difference of two `uint16_t` is an `int`, and dividing
+it by a `uint8_t` is a signed division. Nothing else in the firmware divides signed
+numbers. If the image grows by ~470 bytes for no visible reason, look for
+`__divsi3` in the map.
 
 On 2026-11-18, from 16,136 + 8: building the DP push as one frame in
 `tuya_link.c` (§4, "Delivered means the module said so") gave back 216 bytes,
@@ -722,7 +822,7 @@ code and are left alone on purpose.
 
 ## 8. Tests
 
-`libs/build_and_test.bat` — 179 GoogleTest cases, ~3.5 s, run from **PowerShell or
+`libs/build_and_test.bat` — 214 GoogleTest cases, ~5 s, run from **PowerShell or
 cmd, not Git Bash** (the preset pins MSYS2 UCRT64 and Git Bash's environment leaks
 into it, killing every link step).
 
@@ -741,7 +841,14 @@ so "nothing waits unwatched" is a test (`NothingTheCycleDoesAwakeGoesLongUnfed`)
 not a promise. The tests added on 2026-11-11 were each checked by breaking the
 code they cover (18 deliberate changes, every one caught), and so were the
 2026-11-12 pairing tests (18 more) and the button and low-power tests (8 more),
-all caught.
+all caught. The 2026-11-20 gauge tests were checked against 59: 40 in the gauge,
+10 in the cycle that feeds and saves it, 9 in the diagnostic record's new check
+byte. All caught. One earlier draft of that check byte let a single wrong bit
+through, and the test for it is how that was found.
+
+The gauge's tables in `battery_test` are one cell each, cycle by cycle, and one of
+them is a real day: the roof board's log of 2026-11-19, report by report, with
+what the app showed then next to what it shows now.
 
 The mock module takes a pairing reset one of three ways
 (`tuyaSdkMockSetResetAnswer`): it answers and says it is pairing before its
@@ -761,16 +868,21 @@ check 8 in [todo.md](todo.md).
 
 - **No persistent settings.** All seven DPs are report-only; nothing comes down
   from the cloud, so there is nothing to store. The part's 128 bytes of EEPROM are
-  untouched. (The diagnostic record lives in RTC backup registers instead: it
-  only has to survive a reset, not a power-off.)
+  untouched. (The diagnostic record and the battery gauge live in RTC backup
+  registers instead. The record only has to survive a reset, not a power-off, and
+  the gauge must not survive one: a power-off is how it learns the cell changed.)
 - **No HardFault program counter.** `BSP_FatalReset` marks the reset as a fault
   but doesn't record where. On a Cortex-M0+ the stacked PC needs a naked
   handler, and CubeMX owns `HardFault_Handler`. Add it if `r=flt` ever shows up
   in the log.
-- **No battery hysteresis.** The three-level DP is derived statelessly from the
-  percentage. Reports are minutes to hours apart, so a level sitting exactly on a
-  threshold alternates slowly rather than flapping. Add hysteresis if a bench
-  discharge says otherwise.
+- **No hysteresis on the battery level.** The three-level DP is still derived
+  statelessly from the percentage. It needs none since 2026-11-20: the percentage
+  it is given only goes down (§5, "What the app shows"). Before that the roof
+  board crossed High/Middle 14 times a day.
+- **No "runs down too fast" check.** A gauge that only goes down would make one
+  possible: a cell that started full and reaches Low in days is losing charge it
+  should have kept. No cell has run down on this firmware yet to say what healthy
+  looks like; the roof board will be the first.
 
 ## 10. The numbers that are still estimates
 
@@ -806,6 +918,8 @@ less than the old latch did, but it still matters:
   DP 104 (`u=`, `m=01`) of a pairing that gets through, and the device keeps
   asking every 2 h in the meantime.
 
-Also unverified: **whether the RTC backup registers ride through the Reset
-button on this board**: RM0377 says they do. The first report after a press should read `r=pin` with
-`c` above 1 if they do, and `r=pin c=1` after a long run if they don't.
+**The RTC backup registers do ride through the Reset button on this board**, as
+RM0377 says. A record that did not survive would read `c=1` in the report at boot.
+The office board on 2026-11-18 read `r=sw c=10` at 17:52, ten cycles after its
+17:07 report, and `r=pin c=2` at 18:01, two after that one. The battery gauge has
+relied on this since 2026-11-20.

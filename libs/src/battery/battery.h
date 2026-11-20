@@ -2,8 +2,9 @@
 
 // Battery gauge for the single NiMH cell that feeds the boost converter.
 //
-// Pure functions over millivolt readings, so the curve is something the host
-// tests can pin down rather than something only a bench discharge can check.
+// Arithmetic over millivolt readings, with whatever it has to remember held by
+// the caller, so the curve is something the host tests can pin down rather
+// than something only a bench discharge can check.
 // Taking the readings is the BSP's job (BSP_Battery_ReadMv for the cell at
 // rest, BSP_Battery_StopSagMonitor for its lowest under load). Only the
 // arithmetic of the sag monitor's samples is here, so the tests can reach it.
@@ -31,11 +32,8 @@ uint8_t Battery_PercentFromMv(uint16_t mv);
 
 /* The three-level indicator the Tuya DP carries, from a percentage.
  *
- * Deliberately stateless and without hysteresis: a report only goes out when
- * the temperature moved, so consecutive reports are minutes to hours apart and
- * a level that sits exactly on a threshold will alternate slowly rather than
- * flap. If a bench discharge shows that alternation is worth suppressing, the
- * fix is hysteresis here, which needs a caller-held previous value.
+ * Stateless. What keeps a level that sits on a threshold from alternating is
+ * the percentage it is given: Battery_Gauge's, which only goes down.
  */
 Battery_State Battery_StateFromPercent(uint8_t percent);
 
@@ -149,9 +147,72 @@ uint8_t Battery_UsablePercentFromMv(uint16_t rest_mv, uint16_t collapse_mv);
  */
 bool Battery_IsDamaged(uint16_t collapse_mv);
 
-/* Whether the resting voltage rose enough since the previous reading that the
- * cell must have been swapped. A cell in use never rises like that. The MCU
- * normally resets on a swap anyway, but the 3.3 V rail's capacitors can carry it
- * through a quick one. False if either reading is 0.
+/* --- The gauge: what the app shows -------------------------------------------
+ *
+ * One resting reading is a single 10-bit conversion of the cell and one of
+ * VREFINT. A count of either is ~3.3 mV, which the plateau of the curve turns
+ * into 3-4 %: in the November 2026 logs the percentage moved up on a quarter
+ * of all reports, by up to 7 %, while the cell fell 1-3 mV a day. Temperature
+ * and the time since the last window had no part in it.
+ *
+ * So the gauge takes the resting reading of every cycle, not only of the ones
+ * that report, and:
+ *
+ *  - averages them. Each one weighs 1/16, about 80 minutes at a cycle every
+ *    five, which takes the +-1 count down to a few tenths of a millivolt;
+ *  - only lets the percentage go down, and latches the damaged flag, until the
+ *    cell changes;
+ *  - gives a new cell its first 8 readings (40 minutes) to settle. Those are
+ *    averaged plainly and the percentage and the flag follow them both ways:
+ *    a cell still being seated reads low, and that must not be what stays.
+ *
+ * The cell changes at a power-on, which leaves no gauge to restore
+ * (Battery_GaugeRestore), or -- the 3.3 V rail's capacitors can carry the
+ * sleeping MCU through a quick swap -- when two readings in a row come in
+ * 30 mV or more above the average. The largest rise the logs show on a cell in
+ * use is 7 mV.
  */
-bool Battery_IsNewCell(uint16_t previous_rest_mv, uint16_t rest_mv);
+typedef struct {
+    uint16_t rest_x16; /* the averaged resting voltage, in 1/16 mV; 0 for none */
+    uint8_t  readings; /* on this cell, counted as far as the first one past settling */
+    uint8_t  rises;    /* readings in a row far above the average */
+    uint8_t  percent;  /* DP 4 */
+    bool     damaged;  /* DP 102 */
+} Battery_Gauge;
+
+/* A cell nothing is known about yet: no reading, 0 %, not damaged. */
+void Battery_GaugeReset(Battery_Gauge* gauge);
+
+/* One cycle's resting reading. Returns true when it showed the cell was
+ * swapped: the gauge has then started over from this reading, and whatever the
+ * caller holds about the old cell -- its sag trend, its minimums -- goes too.
+ *
+ * A reading of 0 (the BSP could not measure) or above 2 V (a bad reference
+ * read: no AA rests there) is not a reading, and changes nothing. The first of
+ * two that say "new cell" is kept out of the average as well: one alone is
+ * more likely a bad read.
+ */
+bool Battery_GaugeAddRest(Battery_Gauge* gauge, uint16_t rest_mv);
+
+/* The averaged resting voltage, rounded to mV. 0 before the first reading. */
+uint16_t Battery_GaugeRestMv(const Battery_Gauge* gauge);
+
+/* Work out what to show, once per cycle after Battery_GaugeAddRest:
+ * Battery_UsablePercentFromMv of the averaged resting voltage and
+ * Battery_IsDamaged, for the collapse voltage the sag trend gives (0 for not
+ * known). While the cell settles they are taken as they come. After that the
+ * percentage only goes down and the flag only comes on.
+ */
+void Battery_GaugeUpdate(Battery_Gauge* gauge, uint16_t collapse_mv);
+
+uint8_t Battery_GaugePercent(const Battery_Gauge* gauge);
+bool    Battery_GaugeIsDamaged(const Battery_Gauge* gauge);
+
+/* Into one retained word, and back out of it, so a reset that keeps the power
+ * on -- the Reset button, the watchdog, flashing -- keeps what the app shows.
+ * Battery_GaugeRestore returns false for a word that holds no gauge, which is
+ * what a power-on leaves, and resets the gauge: a new cell. A cell restored
+ * while still settling gets the 8 readings again.
+ */
+uint32_t Battery_GaugeStore(const Battery_Gauge* gauge);
+bool     Battery_GaugeRestore(uint32_t word, Battery_Gauge* gauge);

@@ -43,6 +43,10 @@ void     bspMockWatchdogStartMeasuring(void);
 void     bspMockSetRetained(uint8_t index, uint32_t value);
 uint32_t bspMockRetained(uint8_t index);
 
+/* What a word held when the module's supply last came up: what a reset in the
+ * middle of that window would have found. */
+uint32_t bspMockRetainedAtLastPowerOn(uint8_t index);
+
 /* --- Sleep ---------------------------------------------------------------- */
 
 int      bspMockSleepCalls(void);

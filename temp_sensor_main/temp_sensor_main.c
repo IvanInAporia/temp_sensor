@@ -7,7 +7,11 @@
 #include "report_policy.h"
 #include "tuya_link.h"
 
-_Static_assert(DIAG_WORDS <= BSP_RETAINED_WORDS, "the diagnostic record does not fit the retained words");
+/* The retained words: the diagnostic record's, then one for the battery gauge. */
+#define GAUGE_RETAINED_WORD DIAG_WORDS
+
+_Static_assert(GAUGE_RETAINED_WORD < BSP_RETAINED_WORDS,
+               "the diagnostic record and the battery gauge do not fit the retained words");
 
 // --- Why this file is written as straight-line code ---------------------------
 //
@@ -223,12 +227,17 @@ static uint16_t battery_average_min_mv;
  * the battery percentage's 0 % point and says whether the cell is damaged.
  *
  * In RAM, so the reset a battery swap normally causes clears it, and so does
- * a swap the MCU rides through: see Battery_IsNewCell. */
+ * a swap the MCU rides through: see Battery_GaugeAddRest. Any other reset
+ * clears it too, and the cell's next two windows measure it again -- what the
+ * app shows meanwhile is the gauge's to keep. */
 static Battery_SagTrend sag_trend;
 
-/* The last resting voltage that could be read, for Battery_IsNewCell. 0 until
- * the first. */
-static uint16_t previous_rest_mv;
+/* What the app shows of the cell: DP 4, and DP 3 from it, and DP 102
+ * (battery.h). Unlike the trend it outlives a reset, like the diagnostic
+ * record and by the same means: a percentage that only goes down must not
+ * come back up because somebody pressed Reset. A power-on finds no gauge in
+ * its retained word, which is how a new cell starts from nothing. */
+static Battery_Gauge gauge;
 
 static uint8_t AskModuleToPair(void);
 static uint16_t LowerMv(uint16_t a_mv, uint16_t b_mv);
@@ -256,8 +265,10 @@ void TempSensorInit(void)
     ack_support          = ACK_UNKNOWN;
     battery_min_mv         = 0u;
     battery_average_min_mv = 0u;
-    previous_rest_mv       = 0u;
     Battery_SagTrendReset(&sag_trend);
+
+    /* Resets the gauge itself when the word holds none. */
+    (void) Battery_GaugeRestore(BSP_Retained_Read(GAUGE_RETAINED_WORD), &gauge);
 
     /* The record does carry over -- unless this is a power-on, when the
      * retained words hold whatever they came up with, and the checksum turns
@@ -305,27 +316,30 @@ void TempSensorRunCycle(void)
      * the charge. */
     uint16_t battery_mv = BSP_Battery_ReadMv();
 
-    if (Battery_IsNewCell(previous_rest_mv, battery_mv))
+    /* Every cycle's reading goes into the gauge, report or no report: one
+     * reading is good to a count or two of the ADC, which is 3-7 % on the
+     * plateau, and 288 a day are what average that away. */
+    if (Battery_GaugeAddRest(&gauge, battery_mv))
     {
-        /* What was measured belongs to the cell that came out. A false alarm
-         * costs little: the next two windows measure this cell afresh. */
+        /* What was measured belongs to the cell that came out. */
         Battery_SagTrendReset(&sag_trend);
         battery_min_mv         = 0u;
         battery_average_min_mv = 0u;
     }
 
-    if (battery_mv != 0u)
-    {
-        previous_rest_mv = battery_mv;
-    }
+    /* The sag from the windows before this one: this cycle's own is still to
+     * come, and the DPs cannot change once the module is up -- it queries them
+     * twice per window. One report late, like DP 101. */
+    Battery_GaugeUpdate(&gauge, Battery_SagTrendMv(&sag_trend));
 
-    /* From the windows before this one: this cycle's own is still to come, and
-     * the DPs cannot change once the module is up -- it queries them twice
-     * per window. One report late, like DP 101. */
-    uint16_t      collapse_mv     = Battery_SagTrendMv(&sag_trend);
-    uint8_t       battery_pct     = Battery_UsablePercentFromMv(battery_mv, collapse_mv);
+    /* Saved before anything can go out, so no reset -- not even the watchdog
+     * in the middle of this cycle's window -- comes back to a gauge older than
+     * the one the cloud has seen. */
+    BSP_Retained_Write(GAUGE_RETAINED_WORD, Battery_GaugeStore(&gauge));
+
+    uint8_t       battery_pct     = Battery_GaugePercent(&gauge);
     Battery_State battery_state   = Battery_StateFromPercent(battery_pct);
-    bool          battery_damaged = Battery_IsDamaged(collapse_mv);
+    bool          battery_damaged = Battery_GaugeIsDamaged(&gauge);
 
     Hdc3020_Reading reading;
     bool            have_reading = Hdc3020_Read(&reading);
@@ -623,8 +637,10 @@ static DiagPairing PairingOutcome(uint8_t sends, bool reached_cloud)
 
 /* One report and/or pairing window, start to finish, and how it ended.
  * have_reading says this cycle read the sensor, and temp_c10 is then its
- * filtered temperature. rest_mv is this cycle's resting cell voltage, to set
- * the window's sag against. *notes is filled in for the diagnostic record.
+ * filtered temperature. rest_mv is this cycle's own resting cell voltage, not
+ * the gauge's average, to set the window's sag against: the sag is hundreds
+ * of millivolts when it matters, and a count of noise is nothing next to it.
+ * *notes is filled in for the diagnostic record.
  *
  * Every step has a deadline and every exit path goes through Tuya_PowerOff(),
  * because leaving the module powered is the one mistake that empties the cell

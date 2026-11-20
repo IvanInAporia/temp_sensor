@@ -52,8 +52,9 @@ constexpr int      kCyclesPerMaxSilence = static_cast<int>(kMaxSilenceMs / kCycl
 constexpr int kBootCalls  = 5;
 constexpr int kCloudCalls = 20;
 
-constexpr Battery_State kLow  = Battery_State_Low;
-constexpr Battery_State kHigh = Battery_State_High;
+constexpr Battery_State kLow    = Battery_State_Low;
+constexpr Battery_State kMiddle = Battery_State_Middle;
+constexpr Battery_State kHigh   = Battery_State_High;
 
 // DP 101 or 103 left out of a report.
 constexpr int kNotSent = -1;
@@ -68,10 +69,16 @@ struct BatteryReport {
 };
 
 // One row of a table of a cell's reports, in order. The cell rests at rest_mv
-// when the cycle reads it, and the report's window pulls it to min_mv at its
-// lowest single reading and to avg_mv at the lowest point of its running
-// average. The DPs come from the windows before: a window's own sag shows in
-// the row below.
+// when the report's cycles read it -- the three after boot for the first row,
+// two for every other: the one that notices the temperature and the one that
+// reports it -- and the report's window pulls it to min_mv at its lowest
+// single reading and to avg_mv at the lowest point of its running average.
+// The DPs come from the windows before: a window's own sag shows in the row
+// below.
+//
+// So the fourth row's report goes out on the cell's ninth cycle, the first one
+// past its settling (battery.h): up to the third row the gauge shows what it
+// reads, from the fourth on it only goes down.
 struct ReportRow {
     uint16_t      rest_mv;
     uint16_t      min_mv;
@@ -122,6 +129,19 @@ protected:
     {
         bspMockSetResetReason(reason);
         TempSensorInit();
+    }
+
+    // The cell comes out and goes back in, or another one does: the firmware
+    // starts over and the retained words are gone, but the module and what
+    // the mocks have captured so far carry on.
+    void SwapTheCell()
+    {
+        for (uint8_t i = 0; i < BSP_RETAINED_WORDS; i++)
+        {
+            bspMockSetRetained(i, 0u);
+        }
+
+        ResetKeepingPower(BSP_Reset_PowerOn);
     }
 
     // The DP 104 text of the last string DP sent after `strings_before` were,
@@ -434,16 +454,23 @@ TEST_F(TempSensorMainTest, ASteadyRoomStillReportsEveryFourHours)
 TEST_F(TempSensorMainTest, TheFourHourReportCarriesTheBatteryState)
 {
     // It is how a low cell reaches the app from a room that never changes.
+    bspMockSetBatteryMv(1216u); // 21 %: the last of Middle
     ModuleReachesCloud();
-    ASSERT_EQ(1, WindowsDuring(kCyclesPerMaxSilence)); // the report after boot, and nothing since
 
-    bspMockSetBatteryMv(1160u); // the cell has run down meanwhile
     int first = tuyaSdkMockDpCount();
+    ASSERT_EQ(1, WindowsDuring(1)); // the report after boot
+    EXPECT_EQ(21, BatteryReportSince(first).percent);
+    EXPECT_EQ(static_cast<int>(kMiddle), BatteryReportSince(first).level);
+
+    bspMockSetBatteryMv(1210u); // the cell runs down a little further
+    ASSERT_EQ(0, WindowsDuring(kCyclesPerMaxSilence - 1)); // and the room says nothing
+
+    first = tuyaSdkMockDpCount();
     ASSERT_EQ(1, WindowsDuring(1)); // 4 h on
 
     BatteryReport report = BatteryReportSince(first);
 
-    EXPECT_EQ(7, report.percent); // the plain curve at 1160 mV
+    EXPECT_EQ(19, report.percent); // the plain curve at 1210 mV
     EXPECT_EQ(static_cast<int>(kLow), report.level);
 }
 
@@ -889,8 +916,9 @@ TEST_F(TempSensorMainTest, ACellSwappedWithoutAResetStartsOver)
 {
     // The 3.3 V rail's capacitors can carry the sleeping MCU through a quick
     // swap, so nothing in RAM is cleared. The jump in resting voltage is what
-    // says the cell changed, and the old cell's sag and DP 101 and 103 minima
-    // go with it.
+    // says the cell changed -- on two cycles in a row, which a report's two
+    // are -- and the old cell's gauge, sag and DP 101 and 103 minima go with
+    // it.
     ExpectReports({
         // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
         { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent }, // the failed Eneloop
@@ -902,15 +930,36 @@ TEST_F(TempSensorMainTest, ACellSwappedWithoutAResetStartsOver)
     });
 }
 
-TEST_F(TempSensorMainTest, ARisingCellIsNotTakenForANewOne)
+TEST_F(TempSensorMainTest, ACellThatReadsALittleHigherIsNotTakenForANewOne)
 {
-    // A cell recovering a little -- 40 mV here -- keeps its trend.
+    // 20 mV up, three times what noise or a cell recovering has shown: it
+    // keeps its gauge, its trend and its minima.
     ExpectReports({
         // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
         { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
         { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
         { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
-        { 1330,   580,  580,    0,  kLow,   true,   580,      580      },
+        { 1310,   580,  580,    0,  kLow,   true,   580,      580      },
+    });
+}
+
+TEST_F(TempSensorMainTest, OneHighReadingAloneIsNotANewCell)
+{
+    // A swap shows on every cycle after it. One reading far above the rest,
+    // on a cycle that did not even report, is a bad read: the next report
+    // still carries the cell's gauge and minima.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+        { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+    });
+
+    bspMockSetBatteryMv(1400u);
+    ASSERT_EQ(0, WindowsDuring(1));
+
+    ExpectReports({
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
     });
 }
 
@@ -940,38 +989,245 @@ TEST_F(TempSensorMainTest, WindowsThatNeverReachedTheCloudStillCount)
     EXPECT_EQ(580, report.average_min_mv);
 }
 
-TEST_F(TempSensorMainTest, AFailedRestingReadReadsFlatButKeepsTheTrend)
+TEST_F(TempSensorMainTest, AFailedRestingReadShowsWhatTheLastOneDid)
 {
-    // BSP_Battery_ReadMv returns 0 when it could not read its reference. That
-    // report reads 0 % -- the direction that cannot mislead -- but it is not
-    // taken for a new cell, and its window adds nothing to the trend.
+    // BSP_Battery_ReadMv returns 0 when it could not read its reference. The
+    // report shows the gauge as it stood -- a 0 % here would be one the gauge
+    // could never take back -- the cell is not taken for a new one, and the
+    // window adds nothing to the trend.
     ExpectReports({
         // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
         { 1286,   945,  945,   67,  kHigh,  false,  kNotSent, kNotSent },
         { 1286,   945,  945,   67,  kHigh,  false,  945,      945      },
         { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
-        {    0,   945,  945,    0,  kLow,   false,  945,      945      }, // the read fails
-        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      }, // 63, not 67: the trend held
+        {    0,   945,  945,   63,  kHigh,  false,  945,      945      }, // the read fails, on both its cycles
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
         { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
     });
 }
 
-TEST_F(TempSensorMainTest, ABadReferenceReadDoesNotMarkTheCellDamaged)
+TEST_F(TempSensorMainTest, ACellThatWasNeverReadShowsEmpty)
 {
-    // A resting reading far above any cell, from a bad reference read. It is
-    // taken for a new cell -- a false alarm that costs only the trend -- but
-    // not as the first window of one: that would read 0 % and damaged for
-    // weeks.
+    // The one time a failed read does show 0 %: there is no last reading.
+    // Not held, though -- the first reading that works replaces it.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        {    0,   945,  945,    0,  kLow,   false,  kNotSent, kNotSent },
+        { 1286,   945,  945,   67,  kHigh,  false,  945,      945      },
+    });
+}
+
+TEST_F(TempSensorMainTest, ABadReferenceReadIsNotAReading)
+{
+    // A resting reading far above any cell, from a bad reference read. Not a
+    // new cell, however many in a row, and not a window for the trend: taken
+    // as one, it would read 0 % and damaged for good.
     ExpectReports({
         // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
         { 1286,   945,  945,   67,  kHigh,  false,  kNotSent, kNotSent },
         { 1286,   945,  945,   67,  kHigh,  false,  945,      945      },
         { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
-        { 4000,   945,  945,  100,  kHigh,  false,  kNotSent, kNotSent }, // the bad read
-        { 1286,   945,  945,   67,  kHigh,  false,  945,      945      }, // starting over: the plain curve
-        { 1286,   945,  945,   67,  kHigh,  false,  945,      945      }, // one window on the "new" cell
+        { 4000,   945,  945,   63,  kHigh,  false,  945,      945      }, // the bad read, on both its cycles
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
         { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
     });
+}
+
+// --- A gauge that only goes down ------------------------------------------------
+//
+// One resting reading is good to a count or two of the ADC -- 3 to 7 mV, which
+// the plateau of the curve turns into as many per cent. So the gauge averages
+// every cycle's reading, and what it shows only goes down until the cell is
+// changed (battery.h; battery_test.cpp has the arithmetic, cycle by cycle).
+//
+// These cells sag 20 mV, as every board did in November 2026 once its holder
+// was fixed: far too little to move the 0 % point, so "plain" -- what the
+// curve alone makes of the row's reading, and what the app showed until
+// 2026-11-20 -- differs from the gauge by the averaging alone.
+
+TEST_F(TempSensorMainTest, ACountOfNoiseEitherWayDoesNotShowInTheApp)
+{
+    // The roof board: resting at 1280 mV, right on the line between High and
+    // Middle, and read a count or two off on most reports. Its log crossed
+    // the line 14 times a day.
+    ExpectReports({
+        // rest   min   avg   gauge  level    DP 102  DP 101    DP 103      plain
+        { 1280,  1260, 1260,   62,   kHigh,   false,  kNotSent, kNotSent }, // 62 High
+        { 1280,  1260, 1260,   62,   kHigh,   false,  kNotSent, 1260     }, // 62 High
+        { 1280,  1260, 1260,   62,   kHigh,   false,  kNotSent, 1260     }, // 62 High
+        { 1280,  1260, 1260,   62,   kHigh,   false,  kNotSent, 1260     }, // 62 High
+        { 1277,  1257, 1257,   62,   kHigh,   false,  kNotSent, 1260     }, // 60 Middle
+        { 1281,  1261, 1261,   62,   kHigh,   false,  kNotSent, 1257     }, // 63 High
+        { 1284,  1264, 1264,   62,   kHigh,   false,  kNotSent, 1261     }, // 65 High
+        { 1274,  1254, 1254,   62,   kHigh,   false,  kNotSent, 1264     }, // 57 Middle
+        { 1277,  1257, 1257,   61,   kHigh,   false,  kNotSent, 1254     }, // 60 Middle
+        { 1281,  1261, 1261,   61,   kHigh,   false,  kNotSent, 1257     }, // 63 High
+        { 1277,  1257, 1257,   61,   kHigh,   false,  kNotSent, 1261     }, // 60 Middle
+        { 1274,  1254, 1254,   61,   kHigh,   false,  kNotSent, 1257     }, // 57 Middle
+        { 1277,  1257, 1257,   60,   kMiddle, false,  kNotSent, 1254     }, // 60 Middle: the cell did fall, and it shows once
+    });
+}
+
+TEST_F(TempSensorMainTest, ANewCellsFirstReportsFollowItsReadingsBothWays)
+{
+    // The first 8 cycles, 40 minutes, are the cell settling: their readings
+    // are averaged plainly and shown as they come, up as well as down, so a
+    // low first reading is not what stays. After that the gauge is held.
+    ExpectReports({
+        // rest   min   avg   gauge  level   DP 102  DP 101    DP 103      plain
+        { 1286,  1266, 1266,   67,   kHigh,  false,  kNotSent, kNotSent }, // 67: cycle 1, the first reading
+        { 1300,  1280, 1280,   72,   kHigh,  false,  kNotSent, 1266     }, // 80: cycle 5, three at 1286 and two at 1300
+        { 1300,  1280, 1280,   74,   kHigh,  false,  kNotSent, 1280     }, // 80: cycle 7
+        { 1300,  1280, 1280,   75,   kHigh,  false,  kNotSent, 1280     }, // 80: cycle 9, the first one held
+        { 1310,  1290, 1290,   75,   kHigh,  false,  kNotSent, 1280     }, // 90: held
+        { 1310,  1290, 1290,   75,   kHigh,  false,  kNotSent, 1290     }, // 90
+    });
+}
+
+TEST_F(TempSensorMainTest, AResetKeepsWhatTheAppShows)
+{
+    // The Reset button, the watchdog, flashing: the sag trend and the minima
+    // are in RAM and start over, and the plain curve would put the failed
+    // Eneloop back at 70 % and undamaged for two reports. The gauge is in a
+    // retained word, and holds.
+    const BSP_ResetType resets[] = { BSP_Reset_Pin, BSP_Reset_IWatchdog, BSP_Reset_Fault, BSP_Reset_Software };
+
+    for (BSP_ResetType reset : resets)
+    {
+        PowerOn();
+
+        ExpectReports({
+            // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+            { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+            { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+            { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+            { 1290,   580,  580,    0,  kLow,   true,   580,      580      }, // settled: held from here on
+        });
+
+        ResetKeepingPower(reset);
+
+        ExpectReports({
+            { 1290,   580,  580,    0,  kLow,   true,   kNotSent, kNotSent }, // the minima are gone; the gauge is not
+            { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+            { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+        });
+    }
+}
+
+TEST_F(TempSensorMainTest, AResetDoesNotBringAHealthyCellsGaugeBackUpEither)
+{
+    // The healthy Eneloop: 63 % by its sag, 67 % by the plain curve, which is
+    // all a reset leaves until two windows have measured the sag again.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        { 1286,   945,  945,   67,  kHigh,  false,  kNotSent, kNotSent },
+        { 1286,   945,  945,   67,  kHigh,  false,  945,      945      },
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
+    });
+
+    ResetKeepingPower(BSP_Reset_Pin);
+
+    ExpectReports({
+        { 1286,   945,  945,   63,  kHigh,  false,  kNotSent, kNotSent }, // 63, not 67
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
+        { 1286,   945,  945,   63,  kHigh,  false,  945,      945      },
+    });
+}
+
+TEST_F(TempSensorMainTest, AResetWhileTheCellSettlesStartsTheSettlingAgain)
+{
+    // Inside the first 8 cycles nothing is held yet, so nothing is kept from
+    // the trend the reset cleared: the failed cell reads by the plain curve
+    // again until two more windows have measured it.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+        { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      }, // cycle 7: still settling
+    });
+
+    ResetKeepingPower(BSP_Reset_Pin);
+
+    ExpectReports({
+        { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+        { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+    });
+}
+
+TEST_F(TempSensorMainTest, APowerOnIsANewCellWhateverGoesBackIn)
+{
+    // Taking the cell out is how the gauge is told to start over: the power
+    // goes, and the retained word with it. Here the same failed cell goes
+    // back in, and reads by the plain curve until two windows have measured
+    // it again -- which is also what clears a damaged flag that a poor
+    // contact, since fixed, had set.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+        { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+    });
+
+    SwapTheCell();
+
+    ExpectReports({
+        { 1290,  1270, 1270,   70,  kHigh,  false,  kNotSent, kNotSent }, // reseated: it sags 20 mV now
+        { 1290,  1270, 1270,   70,  kHigh,  false,  kNotSent, 1270     },
+        { 1290,  1270, 1270,   70,  kHigh,  false,  kNotSent, 1270     },
+        { 1290,  1270, 1270,   70,  kHigh,  false,  kNotSent, 1270     },
+    });
+}
+
+TEST_F(TempSensorMainTest, ADamagedCellStaysDamagedWhenItsSagEases)
+{
+    // Once the cell has settled, DP 102 comes on and stays on, and the gauge
+    // stays at the 0 % the sag took it to -- even if the windows after it
+    // look healthy again. Only a new cell clears them.
+    ExpectReports({
+        // rest   min   avg  gauge  level   DP 102  DP 101    DP 103
+        { 1290,   580,  580,   70,  kHigh,  false,  kNotSent, kNotSent },
+        { 1290,   580,  580,   70,  kHigh,  false,  580,      580      },
+        { 1290,   580,  580,    0,  kLow,   true,   580,      580      },
+        { 1290,  1270, 1270,    0,  kLow,   true,   580,      580      }, // settled, and the sag eases from here
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+        { 1290,  1270, 1270,    0,  kLow,   true,   kNotSent, 1270     },
+    });
+}
+
+TEST_F(TempSensorMainTest, TheGaugeIsSavedOnEveryCycleWindowOrNot)
+{
+    // In the fourth retained word, after the diagnostic record's three, and
+    // before the module is powered -- so no reset, not even the watchdog in
+    // the middle of a window, finds a gauge older than what the cloud was
+    // last told.
+    bspMockSetBatteryMv(1293u);
+    ModuleNeverAnswers();
+    RunCycles(1); // a window, and it fails
+
+    Battery_Gauge saved;
+    ASSERT_TRUE(Battery_GaugeRestore(bspMockRetainedAtLastPowerOn(3), &saved)) << "not saved before the window";
+    EXPECT_EQ(1293, Battery_GaugeRestMv(&saved));
+    EXPECT_EQ(73, Battery_GaugePercent(&saved));
+
+    ASSERT_TRUE(Battery_GaugeRestore(bspMockRetained(3), &saved));
+    EXPECT_EQ(1293, Battery_GaugeRestMv(&saved));
+    EXPECT_EQ(73, Battery_GaugePercent(&saved));
+
+    bspMockSetBatteryMv(1287u);
+    ASSERT_EQ(2, WindowsDuring(2)); // the two retries, which fail too
+    ASSERT_EQ(0, WindowsDuring(4)); // and the pause: no window at all
+
+    ASSERT_TRUE(Battery_GaugeRestore(bspMockRetained(3), &saved));
+    EXPECT_EQ(1288, Battery_GaugeRestMv(&saved)); // one reading at 1293 and six at 1287
+    EXPECT_EQ(68, Battery_GaugePercent(&saved));
 }
 
 // --- Cadence --------------------------------------------------------------
@@ -2080,10 +2336,7 @@ TEST_F(TempSensorMainTest, TheDiagnosticDpSaysWhatHappenedSinceTheLastReport)
 
         {"a power-on: the record is gone with the power",
          [this] { PausedAfterThreeFailures(); RunCycles(10); },
-         [this] {
-             for (uint8_t i = 0; i < BSP_RETAINED_WORDS; i++) bspMockSetRetained(i, 0u);
-             ResetKeepingPower(BSP_Reset_PowerOn); ModuleReachesCloud(); RunCycles(1);
-         },
+         [this] { SwapTheCell(); ModuleReachesCloud(); RunCycles(1); },
          "r=por c=1 w=0 u=0 m=ff s=0"},
     };
 

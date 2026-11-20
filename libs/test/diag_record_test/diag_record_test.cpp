@@ -317,15 +317,21 @@ TEST(DiagRecordTest, WordsThatHoldNoRecordAreTurnedAway)
         uint32_t    words[DIAG_WORDS];
     };
 
+    // What the four-word layout before 2026-11-20 left in the first three
+    // words: a 32-bit checksum, then today's first two. A reset that keeps the
+    // power on -- flashing the new firmware -- finds them still there.
+    const uint32_t old_checksum = 0xD1A60002u ^ good[0] ^ good[1] ^ (good[2] & 0x00FFFFFFu);
+
     const Row rows[] = {
-        {"all zero, as a power-on mostly leaves them", {0u, 0u, 0u, 0u}},
-        {"all ones",                                   {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}},
-        {"one bit off in the checksum",                {good[0] ^ 1u, good[1], good[2], good[3]}},
-        {"one bit off in the counts",                  {good[0], good[1] ^ 0x10000u, good[2], good[3]}},
-        {"one bit off in the window word",             {good[0], good[1], good[2] ^ 0x80u, good[3]}},
-        {"one bit off in the pairing word",            {good[0], good[1], good[2], good[3] ^ 0x100u}},
-        {"a reset between two of the writes",          {good[0], good[1] + 1u, good[2], good[3]}},
-        {"the old three-word layout",                  {0xD1A60001u ^ good[1] ^ good[2], good[1], good[2], 0u}},
+        {"all zero, as a power-on mostly leaves them", {0u, 0u, 0u}},
+        {"all ones",                                   {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}},
+        {"one bit off in the check byte",              {good[0], good[1], good[2] ^ 0x01000000u}},
+        {"one bit off in the counts",                  {good[0] ^ 0x10000u, good[1], good[2]}},
+        {"one bit off in the window word",             {good[0], good[1] ^ 0x80u, good[2]}},
+        {"one bit off in the pairing fields",          {good[0], good[1], good[2] ^ 0x100u}},
+        {"a reset after the first of the writes",      {good[0] + 0x10000u, good[1], good[2]}},
+        {"a reset after the second of the writes",     {good[0] + 0x10000u, good[1] + 0x01000000u, good[2]}},
+        {"the four-word layout before 2026-11-20",     {old_checksum, good[0], good[1]}},
     };
 
     for (const Row& row : rows)
@@ -334,6 +340,44 @@ TEST(DiagRecordTest, WordsThatHoldNoRecordAreTurnedAway)
         EXPECT_FALSE(Diag_Restore(row.words, &rec)) << row.what;
         EXPECT_EQ("r=- c=7 w=7 u=7 m=07 s=7", Format(rec)) << row.what << ": left alone";
     }
+}
+
+TEST(DiagRecordTest, NoSingleWrongBitGetsPastTheCheckByte)
+{
+    // Every one of the 96 bits, in records empty, ordinary and full: the
+    // check is a byte, not the word it was, and this is what it still has to
+    // catch every time.
+    const Fields records[] = {
+        {kReported,         0,     0,   0,   kNone, 0},
+        {BSP_Reset_PowerOn, 1,     0,   0,   kNone, 0},
+        {BSP_Reset_Pin,     108,   4,   1,   0x02,  3,     2,   kUnfinished, 1},
+        {kReported,         32767, 3,   0,   0x03,  255,   1,   kReached,    1},
+        {BSP_Reset_Fault,   65535, 255, 255, 0xFE,  65535, 255, kUnanswered, 3},
+    };
+
+    for (const Fields& f : records)
+    {
+        DiagRecord stored = Make(f);
+        uint32_t   good[DIAG_WORDS];
+        Diag_Store(&stored, good);
+
+        for (unsigned bit = 0; bit < 32u * DIAG_WORDS; bit++)
+        {
+            uint32_t words[DIAG_WORDS] = {good[0], good[1], good[2]};
+            words[bit / 32u] ^= 1u << (bit % 32u);
+
+            DiagRecord rec = Make({kReported, 7, 7, 7, 7, 7});
+            EXPECT_FALSE(Diag_Restore(words, &rec))
+                << Format(stored) << ": bit " << bit % 32u << " of word " << bit / 32u;
+        }
+    }
+}
+
+TEST(DiagRecordTest, TheRecordLeavesTheFourthRetainedWordAlone)
+{
+    // It is the battery gauge's (temp_sensor_main.c).
+    EXPECT_EQ(3u, DIAG_WORDS);
+    EXPECT_LT(DIAG_WORDS, BSP_RETAINED_WORDS);
 }
 
 } // namespace

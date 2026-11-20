@@ -615,3 +615,39 @@ Then check, one report late each time:
   limit assumes about ±20 mV; set it to about three times what DP 101 shows.
 - **Front board:** the Duracell in its holder. If a healthy cell trips DP 102 there, the
   holder accounts for the sag, and DP 102 is flagging the holder rather than the cell.
+
+### The gauge that only goes down (2026-11-20)
+
+- [ ] Done
+
+The percentage is now an average of every cycle's resting reading and only goes down until
+the cell is changed; DP 102 stays on once set (firmware_design.md section 5, "What the app
+shows"). Nothing changes on the Tuya platform. The host tests cover the arithmetic; these
+are the parts only a board can show.
+
+- **After flashing:** the first report can show a wrong percentage once, if the old
+  firmware's diagnostic record left something in the fourth retained word. The second
+  report should be right. To skip it, take the cell out for ten seconds after flashing.
+- **A week of logs** (`tools\tuya_logs`): no board's percentage should go up between two
+  reports, and none should cross a level and come back. If one goes up without `r=por` in
+  the `diag` column near it, look at the resting voltage there: a rise of 30 mV on two
+  cycles running was taken for a new cell (NEW_CELL_RISE_MV in battery.c).
+- **Up-moves next to `r=por`:** a power-on nobody caused is a contact that let go, and the
+  gauge starts over each time. Fix the holder; don't raise the threshold.
+- **The Reset button:** press it on a board that has been running for an hour. The report
+  after it should show the same percentage, not a higher one, with `r=pin` in `diag`.
+- **A slow swap** (cell out for ten seconds, a charged one in): 100 % on the first report,
+  `r=por`.
+- **A quick swap** (under about four seconds, a used cell for a charged one): the MCU may
+  ride through it, with no `r=por`. The percentage should still jump to the new cell's
+  within two cycles, ten minutes. If it stays at the old cell's, the two cells were less
+  than 30 mV apart at rest.
+- **The first 40 minutes of a new cell:** the percentage may move up as well as down. After
+  that it should not.
+- **A healthy cell after a week:** compare the last percentage with the day's readings in
+  the log of a board still on the old firmware, if there is one. The gauge should sit at
+  most 2 % under their median. More than that means the readings are noisier than the
+  November logs showed: lengthen the average (GAUGE_FILTER_SHIFT 4 → 5, about 2.7 h).
+- **DP 102 on a board with a poor holder:** it now stays on, with the percentage at 0, until
+  the cell is taken out and put back. If that happens on a healthy cell more than once,
+  DAMAGED_COLLAPSE_MV needs setting from DP 103 (the item above) before this is livable.

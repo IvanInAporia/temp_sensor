@@ -35,7 +35,7 @@
 // report leaves it out.
 //
 // Kept in BSP_Retained words, which survive the Reset button, the watchdog and
-// a fault, but not a power-on. A checksum tells a record from what the RAM
+// a fault, but not a power-on. A check byte tells a record from what the words
 // came up with.
 
 /* The module's Wi-Fi state before it has said anything: the SDK's
@@ -50,8 +50,9 @@
  * check; tuya_link.c checks the largest such frame against that buffer. */
 #define DIAG_TEXT_MAX 40u
 
-/* How many words Diag_Store fills. */
-#define DIAG_WORDS 4u
+/* How many words Diag_Store fills: the first three retained words. The fourth
+ * is the battery gauge's (temp_sensor_main.c). */
+#define DIAG_WORDS 3u
 
 /* How a pairing window went, as the letter in the `p` field. In the order a
  * window gets through its steps: the module has to come alive, take the reset

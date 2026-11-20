@@ -127,8 +127,9 @@ void BSP_Watchdog_Refresh(void);
  *
  * A few words that survive any reset that keeps the power on: the Reset button,
  * the watchdog, a fault. After a power-on they hold anything, usually zero, so
- * whoever stores something here must be able to tell (diag_record.c checks a
- * checksum).
+ * whoever stores something here must be able to tell: the diagnostic record in
+ * the first three (diag_record.c) and the battery gauge in the fourth
+ * (battery.c) each keep a check byte.
  */
 #define BSP_RETAINED_WORDS 4u
 

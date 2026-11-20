@@ -2,10 +2,14 @@
 
 #include "bsp.h"
 
-/* Mixed into the checksum, so all-zero words -- what a power-on mostly leaves
- * -- do not read as an empty record. Change it when the layout changes, and a
- * record in the old layout reads as none rather than as nonsense. */
-#define DIAG_MAGIC 0xD1A60002u
+/* Mixed into the check byte, so all-zero words -- what a power-on mostly
+ * leaves -- do not read as an empty record. Change it when the layout changes,
+ * and a record in the old layout reads as none rather than as nonsense. */
+#define DIAG_MAGIC 0xD3u
+
+/* The check byte sits in the top of the last word, above the pairing fields. */
+#define DIAG_CHECK_SHIFT 24u
+#define DIAG_FIELDS_MASK 0x00FFFFFFu
 
 /* The longest `p` field: " p=255x9". */
 #define PAIRING_FIELD_MAX 8u
@@ -68,33 +72,55 @@ bool Diag_IsNotable(const DiagRecord* rec)
            (rec->pairings != 0u);
 }
 
+/* The check byte of a record's words, whatever the last one's own says.
+ *
+ * It was a whole word until 2026-11-20, when the battery gauge needed one of
+ * the four retained words and there was a byte free here. Each word times its
+ * own odd constant, and the top byte of the three together.
+ *
+ *  - Every bit of every word reaches it, and no single wrong bit gets past:
+ *    it moves its word's product by the constant shifted, whose top byte is
+ *    never 0 or 255 -- none of the constants has eight equal bits in a row.
+ *    (Chaining the words through one constant is 24 bytes smaller and lets
+ *    some single bits through; the tests found one.)
+ *  - The same change to two words -- two counters going up by one in the same
+ *    cycle -- does not cancel out, as it would in a plain exclusive-or of
+ *    their bytes. */
+static uint8_t Check(const uint32_t words[DIAG_WORDS])
+{
+    uint32_t mix = (words[0] * 0x9E3779B1u) ^ (words[1] * 0x85EBCA6Bu) ^
+                   ((words[2] & DIAG_FIELDS_MASK) * 0xC2B2AE35u);
+
+    return (uint8_t)((mix >> 24) ^ DIAG_MAGIC);
+}
+
 void Diag_Store(const DiagRecord* rec, uint32_t words[DIAG_WORDS])
 {
-    words[1] = ((uint32_t) rec->cycles << 16) | rec->sensor_fails;
-    words[2] = ((uint32_t) rec->windows << 24) | ((uint32_t) rec->unpaired << 16) |
+    words[0] = ((uint32_t) rec->cycles << 16) | rec->sensor_fails;
+    words[1] = ((uint32_t) rec->windows << 24) | ((uint32_t) rec->unpaired << 16) |
                ((uint32_t) rec->module_state << 8) | rec->reset;
-    words[3] = ((uint32_t) rec->pairings << 16) | ((uint32_t) rec->pairing << 8) | rec->pairing_sends;
-    words[0] = DIAG_MAGIC ^ words[1] ^ words[2] ^ words[3];
+    words[2] = ((uint32_t) rec->pairings << 16) | ((uint32_t) rec->pairing << 8) | rec->pairing_sends;
+    words[2] |= (uint32_t) Check(words) << DIAG_CHECK_SHIFT;
 }
 
 bool Diag_Restore(const uint32_t words[DIAG_WORDS], DiagRecord* rec)
 {
     /* Also what catches a reset that landed between two of Diag_Store's
-     * writes: the words then disagree with the checksum. */
-    if (words[0] != (DIAG_MAGIC ^ words[1] ^ words[2] ^ words[3]))
+     * writes: the words then disagree with the check byte. */
+    if ((uint8_t) (words[2] >> DIAG_CHECK_SHIFT) != Check(words))
     {
         return false;
     }
 
-    rec->cycles        = (uint16_t) (words[1] >> 16);
-    rec->sensor_fails  = (uint16_t) words[1];
-    rec->windows       = (uint8_t) (words[2] >> 24);
-    rec->unpaired      = (uint8_t) (words[2] >> 16);
-    rec->module_state  = (uint8_t) (words[2] >> 8);
-    rec->reset         = (uint8_t) words[2];
-    rec->pairings      = (uint8_t) (words[3] >> 16);
-    rec->pairing       = (uint8_t) (words[3] >> 8);
-    rec->pairing_sends = (uint8_t) words[3];
+    rec->cycles        = (uint16_t) (words[0] >> 16);
+    rec->sensor_fails  = (uint16_t) words[0];
+    rec->windows       = (uint8_t) (words[1] >> 24);
+    rec->unpaired      = (uint8_t) (words[1] >> 16);
+    rec->module_state  = (uint8_t) (words[1] >> 8);
+    rec->reset         = (uint8_t) words[1];
+    rec->pairings      = (uint8_t) (words[2] >> 16);
+    rec->pairing       = (uint8_t) (words[2] >> 8);
+    rec->pairing_sends = (uint8_t) words[2];
 
     return true;
 }
