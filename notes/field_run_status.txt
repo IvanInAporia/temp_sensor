@@ -1,0 +1,57 @@
+Field run status 2026-11-21 (second battery attempt, since 10-31)
+
+Per-report data (battery, temperature, DP 104 diag) is in notes/tuya_logs/*_reports.csv.
+Fetch it with tools/tuya_logs at least weekly; the cloud keeps 7 days.
+
+Boards (last reading 2026-11-21; all on firmware 1.1.1 since 11-20)
+board    U5 QOD bridge  DP 103 avg  batt  cell
+kitchen  yes, 11-16     1279 mV     88 %  Duracell NiMH since 10-31
+bedroom  yes, 11-17     1284 mV     84 %  Eneloop
+front    no             1270 mV     70 %  Duracell NiMH since 11-01
+office   no             1263 mV     75 %  Eneloop
+garden   no             1278 mV     89 %
+roof     no             1261 mV     59 %  Eneloop
+All boards read battery damaged off.
+
+Key takeaways from the 11-20 update (1.1.1; logs to 11-21 14:30, 197 reports)
+- Every report arrived whole. In the week before, 16 of 420 on bedroom, office and front
+  arrived with temperature only.
+- No percentage rose once a board had run 40 minutes. Before, each wobbled 4-8 points a day.
+- No failed window on any board, the four without the U5 bridge included.
+- Garden and roof refused every report after the flash until they were paired again: they
+  had been paired before DP 104 existed. After adding a DP, pair every board again before
+  flashing it.
+- Not settled: the percentage reads up to 4 points under the old firmware's median and still
+  steps down 0-2 points a day (bedroom 86 to 84, front 72 to 70, office 77 to 75). One day
+  cannot tell real drain from the gauge holding on to low readings.
+
+Fixed
+1. Good cells read 0 % and damaged (11-05 to 11-07).
+   Cause: the battery holder path sagged the cell, not the cells themselves.
+   Fix: holders improved 11-07 (replaced with wires); gauge uses the averaged minimum DP 103 (82e8447). All boards.
+2. Too many reports (front 80-105 a day).
+   Fix: small changes held 30 min, report at least every 4 h (25926fa). Front now 30-55 a day.
+3. Kitchen silent until Reset after a house-wide outage (11-11).
+   Fix: watchdog, sensor bus recovery, unpaired re-check, DP 104 diag (15a25a5). All boards.
+4. Re-pairing took several presses.
+   Fix: one press, or hold Wi-Fi through Reset (eb3cbc3). All boards.
+5. First report after ~1 h idle failed with DP 104 m=ff (kitchen 26 of 27, bedroom twice).
+   Cause: U5 (TPS22919) QOD pin unconnected, so the module rail stays partly charged after power-off
+   and the module does not start cleanly. On the bench the scope probe drained the rail and hid it.
+   Fix: bridge U5 pins 5-6 (QOD to VOUT). Kitchen and bedroom: every 4 h report first try since.
+6. About 1 report in 40-50 arrived with temperature only.
+   Cause: the module's answer covered DP 1 only, and the rest was sent after it.
+   Fix: every DP goes in one frame (c15d85e). All boards.
+7. Percentage wobbled up and down between reports.
+   Cause: ADC steps; one count is 3-4 %.
+   Fix: averaged over ~80 min, and it only goes down until the cell is changed (49352cc). All boards.
+8. Cloud showed MCU version 1.0.0 whatever was flashed.
+   Fix: the module stays on 10 s after a reset (8edd4f1). All six read 1.1.1.
+
+Open
+- Bridge U5 pins 5-6 on front, office, garden, roof. Tie QOD to VOUT in the schematic and correct
+  easyeda/review-notes.md 5.2.
+- Gauge: look again after a week of logs to see whether the step-down slows, and do the board
+  checks (Reset, cell swaps): todo.md, "The gauge that only goes down".
+- Kitchen counted one delivered report as refused (m=04) right after its flash. Not seen again
+  in 196 reports.
