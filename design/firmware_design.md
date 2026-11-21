@@ -259,7 +259,8 @@ image 216 bytes smaller and cost 46 bytes of RAM.
   days into a run. **It answers the many-DP frame too.** On the bench on
   2026-11-18, the first window of a run cut the supply 2 s after power-up
   instead of waiting 6 s. The next report read `w=0`, and the cloud logged every
-  DP with one timestamp (todo.md, hardware check 5). The last row is the
+  DP with one timestamp. In the first 30 h on all six boards, all 197 reports
+  arrived whole (archive/todo_done.md, hardware check 5). The last row is the
   fallback that keeps a module without 0x22 working as before, at the cost of
   one 6 s wait per boot.
 - **A pairing window still drains 10 s**, whatever the answer: the app is still
