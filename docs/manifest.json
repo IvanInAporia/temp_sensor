@@ -12,6 +12,17 @@
   },
   "entries": [
     {
+      "path": "battery_contact/C19184098.pdf",
+      "title": "MY-AA-03",
+      "lcsc": "C19184098",
+      "sha256": "360b05a42a2957f4fffdce0cd3ce465f2a308049cb1884fc964a527e6d07a63c",
+      "bytes": 48742,
+      "brand": "MYOUNG",
+      "mpn": "MY-AA-03",
+      "describe": "Battery spring contact Manganese steel Nickel plated No. 5 - ROHS",
+      "notes": "AA end contact. MYOUNG's one-page outline drawing (TER-161), vector only with no text layer, so it cannot be searched. No vendor URL; it downloads again through LCSC by its code."
+    },
+    {
       "path": "boost_supply/tps61021a.pdf",
       "title": "TPS61021A",
       "url": "https://www.ti.com/lit/ds/symlink/tps61021a.pdf",

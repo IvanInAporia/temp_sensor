@@ -9,10 +9,16 @@ this" list.
 | | |
 |---|---|
 | Design | temp_sensor v2 (EasyEDA Pro) |
-| Reviewed against | `P1.schdoc` sha256[:12] `fa324c6c4f47`, `PCB1.pcbdoc` sha256[:12] `8a2e19924876` |
-| Last updated | 2026-09-22 (firmware config cross-check; see §6.1) |
+| Reviewed against | `P1.schdoc` sha256[:12] `e2f1a04f0d32` (schematic V2.1), `PCB1.pcbdoc` sha256[:12] `8a2e19924876` (V2.0 board) |
+| Last updated | 2026-11-24 (schematic V2.1: QOD, C16, R7/C15, battery contacts; see §4.2, §5.2, §6.5, §10) |
 
 Datasheet summaries referenced below live in [`../docs/`](../docs/).
+
+**The PCB has not been redone for schematic V2.1 yet.** V2.1 has 45 components and 19 nets;
+the board file still has V2.0's 42 and 18. Everything below about copper, placement,
+clearances or fabrication (§1, §2, §3.3, §4.3, §7.1, §8) describes the V2.0 board
+`8a2e19924876`, which is the board in the field. Check those again when the board is redone.
+The schematic items were reviewed on V2.1.
 
 ---
 
@@ -275,8 +281,9 @@ BOM (§6.4). No reason to revisit.
 
 - **C_OUT:** C13 + C14 (47 µF) + C3 + C5 (10 µF) = 114 µF nominal. Recommended window is
   10–200 µF effective for I_OUT > 0.3 A; comfortably inside after DC-bias derating.
-- **C_IN:** C11 + C12 (47 µF) + C1 (10 µF) + C15 (100 nF) on `adc_batt`. Recommendation is
-  10 µF minimum.
+- **C_IN:** C11 + C12 (47 µF) + C1 + C16 (10 µF) on `adc_batt`, 114 µF nominal.
+  Recommendation is 10 µF minimum. **Changed in V2.1:** C16 was added to sit at U1.8 (§4.3),
+  and C15 (100 nF) left this net for the battery-sense filter (§6.5).
 - **L1** 470 nH is the datasheet reference value (0.2–1.3 µH allowed); 12 A Isat / 9 mΩ is
   heavily over-specified for this load, which is fine.
 
@@ -294,6 +301,9 @@ BOM (§6.4). No reason to revisit.
 
 Only open nit: U1.8 reaches the bulk caps through ~5 mm of 0.254 mm trace with no local
 ceramic. A 0.1 µF at VIN/PGND would match datasheet §9.4, but nothing depends on it.
+**Schematic V2.1 adds C16 (10 µF 0402, the same part as C1) for this.** It only closes the
+nit if the new board places it right at U1.8 and ground. `SC1` in the first bullet is the
+V2.0 battery connector; V2.1 replaces it with BT1/BT2 (§10).
 
 ---
 
@@ -318,9 +328,30 @@ continuously by the R1/R2 feedback divider, it changes nothing in the sleep budg
 So: **don't add a second one, and don't remove this one.** Both states are defensible; the
 board is built with it.
 
-### 5.2 QOD (5) and NC (4) unconnected
+### 5.2 QOD (5) is tied to VOUT — required, do not open it again. NC (4) is unconnected
 
-Both intentional. QOD is optional output discharge.
+**Superseded 2026-11-24.** Earlier revisions of this note called an unconnected QOD
+"intentional". The field run showed that was wrong.
+
+With QOD open, nothing discharges the module rail once the switch opens, and the datasheet
+says so itself (§8.3.3: "the output will remain floating after the switch is disabled"). The
+firmware parks the UART pins as analog, so the module's own leakage is the only drain. On the
+V2.0 boards the T3-3S then failed to start in the first window after about an hour or more
+of idle (diagnostics `m=ff`, nothing readable from the module), and the retry 5 min later
+worked. The kitchen board failed 26 of 27 such windows. A scope probe on the rail hides the
+fault, because its 1 MΩ drains the rail.
+
+**Schematic V2.1 ties U5.5 (QOD) to the VOUT net.** This is one of the three connections the
+datasheet lists (pin table and §8.3.3: QOD shorted to VOUT, internal 24 Ω typical). Fall time
+is about 0.4 ms at 10 µF. On V2.0 boards the same thing is a solder bridge across pins 5–6.
+It was fitted on the kitchen board on 2026-11-16 and the bedroom board on 2026-11-17, and
+every long-idle window went through first try afterwards (kitchen 10 of 10 by 11-18).
+
+One consequence: with the switch off, anything that feeds the rail now drives 24 Ω to
+ground. The firmware must keep PA2/PA3 parked whenever the rail is off (it does; the boot
+case was fixed in 933a6ff).
+
+NC (4) is unconnected, as the datasheet intends.
 
 ---
 
@@ -385,6 +416,44 @@ BOM and a reel from assembly. The 0402→0603 change on R4 and the 1 kΩ→10 k�
 are the same decision, not two unrelated edits. Don't "optimise" one of them back to a
 different part — one reel now covers four placements.
 
+### 6.5 Battery sense filter: R7 10 kΩ + C15 100 nF into PA6 (V2.1)
+
+`adc_batt` → R7 → PA6, with C15 from PA6 to ground. U1's EN and VIN and `TP_vBatt` stay on
+the unfiltered net, so a scope on `TP_vBatt` shows the raw cell voltage and the ADC does not.
+Time constant 1 ms (corner 159 Hz).
+
+**The 10 kΩ source is not a problem for the ADC — don't flag it.** C15 sits at the pin, and
+it is about 12,000 times the ADC's sampling capacitor (about 8 pF):
+
+- One sample moves the pin by less than 0.1 mV.
+- With the sag monitor running (about 23,000 samples a second on this channel), the average
+  current through R7 is at most ~0.24 µA, which is ~2.4 mV.
+- PA6 leakage of ±50 nA across R7 is 0.5 mV.
+
+C15 has to be placed at U4.12 on the new board for this to hold.
+
+R7 also limits the current into PA6's protection diodes when a cell is in and VDD is not up,
+or the cell is reversed (about 0.13 mA).
+
+**What it changes in the firmware's readings** (firmware_design.md §5, the sag monitor):
+
+- **DP 103 and the gauge: no change.** They use the lowest point of a ~22 ms average, and a
+  1 ms filter in front of it changes that negligibly. The damaged flag (DP 102) follows.
+- **DP 101 changes meaning.** It was the lowest single reading; on V2.1 it is roughly the
+  lowest 1 ms average. It always lies between the raw minimum and DP 103, so it can never
+  show less than DP 103 does.
+  - A sag that lasts through a transmit burst (tens of ms) reads in full.
+  - Dips much shorter than 1 ms are averaged. Estimates: the bursts to 0.8 V on every other
+    sample pair read about 1.0 V, and a 1 ms dip to 0.40 V from 1.34 V reads about 0.75 V.
+  - DP 101 from a V2.1 board does not compare with DP 101 from a V2.0 board, or with a scope
+    minimum on `TP_vBatt`.
+- **Field data behind "still enough"** (cloud logs to 2026-11-24, V2.0 boards, no filter):
+  - On the poor holders of 2026-11-06/07, the raw minimum read mostly 380–410 mV while
+    DP 103 read mostly 570–1050 mV, on four boards.
+  - Since the holders were fixed, no board has sent a DP 101 at all (every raw minimum
+    ≥ 1000 mV) and DP 103 has not gone below 1254 mV on any of the six.
+  - So a bad cell or path shows as hundreds of millivolts even in the 22 ms average.
+
 ---
 
 ## 7. Wi-Fi module — T3-3S (U2)
@@ -439,9 +508,10 @@ pin 8 = PA2 = TX sits on `Wifi_Tx` with U2.15/RX0, and pin 9 = PA3 = RX sits on 
 with U2.16/TX0. PA2 is TX and PA3 is RX on **both** USART2 (AF4) and LPUART1 (AF6), so the
 crossover check is unaffected by which peripheral the firmware picks (§6.1).
 
-Note that the *exported* netlist snapshot in
-`P1.sch.txt` dated 2026-09-05 (sha `81829856c3c5`) still shows the **old, broken** straight-
-through wiring; that file is a stale artifact, not the design. Regenerate it before reading it.
+`P1.sch.txt` was regenerated on 2026-11-24 from schematic V2.1 (`e2f1a04f0d32`) and shows the
+correct wiring. Its header carries the sha of the `.schdoc` it came from; if that no longer
+matches the `.schdoc`, regenerate it before reading it. A stale copy once showed the old
+straight-through wiring.
 
 ---
 
@@ -516,6 +586,10 @@ away, sitting by the battery connector instead of at the boost. TPS61021A §9.4 
 at VIN/PGND. Nothing depends on it at this load, but moving C15 next to U1.8 is the single
 cheapest layout improvement left on this board.
 
+**Schematic V2.1 does this differently:** C16 (10 µF) is added for U1.8, and C15 becomes the
+battery-sense filter capacitor at PA6 (§6.5). On the new board, measure U1.8 → C16 and
+U4.12 → C15 in place of the last row.
+
 ---
 
 ## 9. Summary of intentionally unconnected pins
@@ -526,6 +600,63 @@ Do not flag these as missed connections:
 |---|---|---|
 | U3 HDC3020 | ALERT (3) | Datasheet **requires** floating when unused |
 | U3 HDC3020 | EP (9) | No land in footprint — minimises thermal mass, §3.2 |
-| U5 TPS22919 | NC (4), QOD (5) | Optional |
+| U5 TPS22919 | NC (4) | No function. **QOD (5) is no longer on this list:** it must be tied to VOUT (§5.2) |
 | U2 T3-3S | 1, 2, 4, 5, 6, 7, 10, 11, 12, 13, 14 | Unused peripherals |
 | U4 STM32 | PC14, PC15, PA0, PA1, PB1 | No LSE crystal, no external HSE clock, spare I/O |
+
+---
+
+## 10. Battery contacts — MY-AA-03 (BT1, BT2), schematic V2.1
+
+V2.1 removes the JST connector `SC1` and puts the AA cell on the board, between two MYOUNG
+MY-AA-03 spring contacts (LCSC C19184098, drawing TER-161 in
+[`../docs/manifest.json`](../docs/manifest.json)). The same part is used at both ends.
+
+### 10.1 Both pads of a contact are on one net — correct
+
+BT1.1 and BT1.2 are on `adc_batt` (cell +). BT2.1 and BT2.2 are on ground. Each contact is
+one stamped piece of steel with two solder feet, so its two pads are the same node. This is
+not a duplicated pin or a shorted part.
+
+### 10.2 The footprint matches the manufacturer's drawing
+
+`BAT-SMD_MY-AA-03`, read from the 2026-11-23 `.epro2` backup:
+
+| | Footprint | Drawing |
+|---|---|---|
+| Pad 1 (large) | 3.96 × 5.10 mm | 3.96 × 5.10 mm |
+| Pad 2 (small) | 3.96 × 2.33 mm | 3.96 × 2.33 mm |
+| Pad centres | 11.61 mm apart | 15.57 mm over both pads = 11.61 mm between centres |
+
+The part is surface-mount only. Nothing goes through the board.
+
+### 10.3 Placement, for the board layout
+
+This is a reading of the drawing's layout diagram and side view. **Confirm it against the
+drawing before fixing the board outline.**
+
+- The small pad (2) sits under and behind the upright, at the end of the cell. The large pad
+  (1) lies under the cell.
+- The two contacts face each other, one turned 180°, with the large pads inward.
+- The drawing's `L` for AA is 48.30 mm, between the inner edges of the two small pads. That
+  puts the two footprint origins 40.65 mm apart. The copper spans 56.22 mm end to end.
+- The contact dimple is 9.75 ± 0.3 mm above the board. An AA is 14.5 mm across at most, so
+  the enclosure cradle has to hold the cell's axis at that height. That leaves about 2.5 mm
+  under the cell.
+- The steel foot runs between a contact's two pads. Keep top-layer copper and vias of other
+  nets out from under it.
+- The T3-3S wants 15 mm between its antenna and metal (§8.2). The cell is a steel can on the
+  component side, so keep it and the contacts that far from the antenna end.
+
+### 10.4 No reverse-polarity protection — known and decided, not a missed part
+
+The contacts are symmetric, so a cell fits either way round. Reversed, it conducts through L1
+and the body diode of U1's low-side switch, limited only by the cell. R7 protects PA6
+(§6.5), but U1 would not survive.
+
+The plan since 2026-11-22 is that the enclosure keys the + end and no part is added to the
+board. The proposal was a collar with a hole about 6 mm across in front of the + contact.
+A series FET would work against the design: path resistance is what limits it (the boost
+collapses at 2·√(P·R)), and one cell gives a FET little gate drive.
+
+Don't re-raise it as a schematic defect. Do check that the enclosure really keys the cell.

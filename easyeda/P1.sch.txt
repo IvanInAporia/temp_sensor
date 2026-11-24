@@ -1,6 +1,6 @@
 # SCHEMATIC REVIEW EXPORT
 source: P1.schdoc
-sha256-12: fa324c6c4f47
+sha256-12: e2f1a04f0d32
 exporter: eda_review_export.py v1.1
 content: connectivity + component attributes only; symbol placement, wire routing, colours and fonts are intentionally omitted
 sheet.@Board Name: Board1
@@ -20,15 +20,25 @@ sheet.Height: 866.1417322834645
 sheet.Page Size: A4
 sheet.Region Start: 1
 sheet.Title Block Position: 3
-sheet.Version: V2.0
+sheet.Version: V2.1
 sheet.Width: 1397.6377952755906
 sheet.X Region Count: 6
 sheet.Y Region Count: 4
-summary: 42 components, 129 pins, 18 nets, 20 unconnected pins
+summary: 45 components, 135 pins, 19 nets, 19 unconnected pins
 pin token: REF.PAD[=PINNAME][:TYPE]; TYPE omitted when Passive (EasyEDA exports all pins as Passive, so pin direction is unavailable)
 
 ## COMPONENTS
 # REF  val=  fp=  dev=  [mpn/lcsc/mfr]   then attributes, then description
+BT1  val=MY-AA-03  fp=BAT-SMD_MY-AA-03  pins=2  mfr=MYOUNG(美阳)  mpn=MY-AA-03  lcsc=C19184098
+    Applicable battery specifications=No. 5; Contact coating=Nickel plated;
+    Contact material=Manganese steel;
+    LCSC Part Name=MYOUNG(美阳)电池弹片TER-161 SMT 适用电池规格：  5号电池、AA电池单边插脚、插板工艺;
+    Type=Battery spring contact;
+BT2  val=MY-AA-03  fp=BAT-SMD_MY-AA-03  pins=2  mfr=MYOUNG(美阳)  mpn=MY-AA-03  lcsc=C19184098
+    Applicable battery specifications=No. 5; Contact coating=Nickel plated;
+    Contact material=Manganese steel;
+    LCSC Part Name=MYOUNG(美阳)电池弹片TER-161 SMT 适用电池规格：  5号电池、AA电池单边插脚、插板工艺;
+    Type=Battery spring contact;
 C1  val=10uF  fp=C0402  dev=FCC0402X106M100AT  pins=2  mfr=FOJAN(富捷)  mpn=FCC0402X106M100AT  lcsc=C7467116
     LCSC Part Name=10uF ±20% 10V; Operating Temperature=-55℃~+85℃; Temperature Coefficient=X5R;
     Tolerance=±20%; Voltage Rating=10V;
@@ -88,6 +98,10 @@ C15  val=100nF  fp=C0402  dev=FN15X104K160PNG  pins=2  mfr=PSA(信昌电陶)  mp
     LCSC Part Name=100nF ±10% 16V; Temperature Coefficient=X7R; Tolerance=±10%;
     Voltage Rating=16V;
     desc: Capacitance:100nF Tolerance:±10% Tolerance:±10% Voltage Rating:16V Temperature Coefficient:X7R
+C16  val=10uF  fp=C0402  dev=FCC0402X106M100AT  pins=2  mfr=FOJAN(富捷)  mpn=FCC0402X106M100AT  lcsc=C7467116
+    LCSC Part Name=10uF ±20% 10V; Operating Temperature=-55℃~+85℃; Temperature Coefficient=X5R;
+    Tolerance=±20%; Voltage Rating=10V;
+    desc: Capacitance:10uF Tolerance:±20% Tolerance:±20% Voltage Rating:10V Temperature Coefficient:X5R Operating Temperature:-55℃~+85℃ Operating Temperature:-55℃~+85℃
 gnd  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 J4  val=CB3S1  fp=Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical  dev=Connector_Generic_Conn_01x03  pins=3
@@ -130,10 +144,13 @@ R6  val=10kΩ  fp=R0603  dev=RC0603FR-0710KL  pins=2  mfr=YAGEO(国巨)  mpn=RC0
     Temperature Coefficient=±100ppm/℃; Tolerance=±1%; Type=Thick Film Resistor;
     Voltage-Supply(Max)=75V;
     desc: Type:Thick Film Resistor Resistance:10kΩ Tolerance:±1% Tolerance:±1% Power(Watts):100mW Voltage-Supply(Max):75V Temperature Coefficient:±100ppm/℃ Temperature...
+R7  val=10kΩ  fp=R0402  dev=0402WGF1002TCE  pins=2  mfr=UNI-ROYAL(厚声)  mpn=0402WGF1002TCE  lcsc=C25744
+    LCSC Part Name=厚膜电阻 10kΩ ±1%; Operating Temperature=-55℃~+155℃; Power(Watts)=62.5mW;
+    Temperature Coefficient=±100ppm/℃; Tolerance=±1%; Type=Thick Film Resistor;
+    Voltage-Supply(Max)=50V;
+    desc: Type:Thick Film Resistor Resistance:10kΩ Tolerance:±1% Tolerance:±1% Power(Watts):62.5mW Voltage-Supply(Max):50V Temperature Coefficient:±100ppm/℃ Temperatur...
 Reset  val=Reset  fp=water_tank:SW_PUSH  dev=Switch_SW_Push  pins=2
     desc: Push button switch, generic, two pins
-SC1  val=1.2V  fp=water_tank:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical  dev=Device_Solar_Cell  pins=2
-    desc: Single solar cell
 scl  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 sda  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
@@ -187,12 +204,14 @@ Wifi  val=Wifi  fp=water_tank:SW_PUSH  dev=Switch_SW_Push  pins=2
 +3v3 (20)
     C2.2 C3.2 C4.2 C5.2 C9.2 C10.2 C13.2 C14.2 R2.2 R3.2 R5.2 TP_3v3.1 TP_uC_V.1 U1.3=VOUT
     U1.4=VOUT U3.5=VDD U3.6=RESET# U4.5=VDDA U4.16=VDD U5.1=IN
-adc_batt (10)
-    C1.2 C11.2 C12.2 C15.2 L1.1 SC1.1=+ TP_vBatt.1 U1.5=EN U1.8=VIN U4.12=PA6
-N$C6.2 (6)   [auto-named, no net label in source]
-    C6.2 C7.2 J4.1=Pin_1 TP_wifiV.1 U2.8=VBAT U5.6=VOUT
+adc_batt (11)
+    BT1.1 BT1.2 C1.2 C11.2 C12.2 C16.2 L1.1 R7.2 TP_vBatt.1 U1.5=EN U1.8=VIN
+N$C6.2 (7)   [auto-named, no net label in source]
+    C6.2 C7.2 J4.1=Pin_1 TP_wifiV.1 U2.8=VBAT U5.5=QOD U5.6=VOUT
 N$C10.1 (4)   [auto-named, no net label in source]
     C10.1 R1.2 R2.1 U1.2=FB
+N$C15.2 (3)   [auto-named, no net label in source]
+    C15.2 R7.1 U4.12=PA6
 N$J4.3 (2)   [auto-named, no net label in source]
     J4.3=Pin_3 U2.3=CEN
 N$L1.2 (3)   [auto-named, no net label in source]
@@ -203,10 +222,10 @@ N$TP_PA5.1 (2)   [auto-named, no net label in source]
     TP_PA5.1 U4.11=PA5
 N$U4.13 (2)   [auto-named, no net label in source]
     U4.13=PA7 Wifi.2
-power_GNDREF (33)
-    C1.1 C2.1 C3.1 C4.1 C5.1 C6.1 C7.1 C8.1 C9.1 C11.1 C12.1 C13.1 C14.1 C15.1 gnd.1 J4.2=Pin_2
-    J5.3=Pin_3 program.4 R1.1 R4.1 R6.1 Reset.1 SC1.2=- TP_gnd.1 U1.1=AGND U1.9=EPAD U2.9=GND
-    U3.2=ADDR U3.7=ADDR1 U3.8=GND U4.15=VSS U5.2=GND Wifi.1
+power_GNDREF (35)
+    BT2.1 BT2.2 C1.1 C2.1 C3.1 C4.1 C5.1 C6.1 C7.1 C8.1 C9.1 C11.1 C12.1 C13.1 C14.1 C15.1 C16.1
+    gnd.1 J4.2=Pin_2 J5.3=Pin_3 program.4 R1.1 R4.1 R6.1 Reset.1 TP_gnd.1 U1.1=AGND U1.9=EPAD
+    U2.9=GND U3.2=ADDR U3.7=ADDR1 U3.8=GND U4.15=VSS U5.2=GND Wifi.1
 SCL (4)
     R3.1 scl.1 U3.4=SCL U4.17=PA9
 SDA (4)
@@ -225,6 +244,12 @@ Wifi_Tx (3)
     J5.2=Pin_2 U2.15=RX0 U4.8=PA2
 
 ## PIN MAP  (same data as ## NETS, indexed by component)
+BT1  MY-AA-03
+       1                  -> adc_batt
+       2                  -> adc_batt
+BT2  MY-AA-03
+       1                  -> power_GNDREF
+       2                  -> power_GNDREF
 C1  FCC0402X106M100AT
        1                  -> power_GNDREF
        2                  -> adc_batt
@@ -269,6 +294,9 @@ C14  TCC1206X6S476M6R3HT
        2                  -> +3v3
 C15  FN15X104K160PNG
        1                  -> power_GNDREF
+       2                  -> N$C15.2
+C16  FCC0402X106M100AT
+       1                  -> power_GNDREF
        2                  -> adc_batt
 gnd  Test-Point
        1                  -> power_GNDREF
@@ -306,12 +334,12 @@ R5  RC0603FR-0710KL
 R6  RC0603FR-0710KL
        1                  -> power_GNDREF
        2                  -> Wifi_On
+R7  0402WGF1002TCE
+       1                  -> N$C15.2
+       2                  -> adc_batt
 Reset  Switch_SW_Push
        1                  -> power_GNDREF
        2                  -> uC_reset
-SC1  Device_Solar_Cell
-       1 +                -> adc_batt
-       2 -                -> power_GNDREF
 scl  Test-Point
        1                  -> SCL
 sda  Test-Point
@@ -377,7 +405,7 @@ U4  STM32L010F4P6
        9 PA3              -> Wifi_Rx
       10 PA4              -> Wifi_On
       11 PA5              -> N$TP_PA5.1
-      12 PA6              -> adc_batt
+      12 PA6              -> N$C15.2
       13 PA7              -> N$U4.13
       14 PB1              -> (unconnected)
       15 VSS              -> power_GNDREF
@@ -391,7 +419,7 @@ U5  TPS22919QDCKRQ1
        2 GND              -> power_GNDREF
        3 ON               -> Wifi_On
        4 NC               -> (unconnected)
-       5 QOD              -> (unconnected)
+       5 QOD              -> N$C6.2
        6 VOUT             -> N$C6.2
 Wifi  Switch_SW_Push
        1                  -> power_GNDREF
@@ -400,7 +428,7 @@ Wifi  Switch_SW_Push
 ## UNCONNECTED PINS
     U2.1=NC U2.2=ADC U2.4=P48 U2.5=P24 U2.6=P32 U2.7=P34 U2.10=P19 U2.11=TX1 U2.12=RX1 U2.13=P36
     U2.14=P18 U3.3=ALERT U3.9=EP U4.2=PC14-OSC32_IN U4.3=PC15-OSC32_OUT U4.6=PA0-CK_IN U4.7=PA1
-    U4.14=PB1 U5.4=NC U5.5=QOD
+    U4.14=PB1 U5.4=NC
 
 ## SHEET NOTES  (free text placed on the schematic)
     T3-3S
