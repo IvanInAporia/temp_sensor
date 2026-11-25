@@ -24,8 +24,6 @@ A battery-powered Wi-Fi temperature and humidity sensor. It uses an STM32L010F4 
 | `tools/tuya_logs/` | Fetches DP reports from the Tuya cloud into `notes/tuya_logs/*.csv`. The cloud keeps 7 days, so run it at least weekly |
 | `notes/` | Personal working files, untracked by default (add one with `git add -f`). `field_run_status.txt` is the state of the boards in the field |
 
-`fp-lib-table`, `sym-lib-table` and `water_tank.pretty/` at the root come from the first KiCad version of the board (2025-05). The current design is in `easyeda/`.
-
 ## Commands
 
 Run the `.bat` scripts from PowerShell or cmd, **not Git Bash**. Git Bash's MSYS environment leaks into the pinned MSYS2 UCRT64 toolchain, and every link step fails with `ld returned 116`.
