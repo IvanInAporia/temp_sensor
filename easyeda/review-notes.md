@@ -9,16 +9,47 @@ this" list.
 | | |
 |---|---|
 | Design | temp_sensor v2 (EasyEDA Pro) |
-| Reviewed against | `P1.schdoc` sha256[:12] `e2f1a04f0d32` (schematic V2.1), `PCB1.pcbdoc` sha256[:12] `8a2e19924876` (V2.0 board) |
-| Last updated | 2026-11-24 (schematic V2.1: QOD, C16, R7/C15, battery contacts; see §4.2, §5.2, §6.5, §10) |
+| Reviewed against | `P1.schdoc` sha256[:12] `f78c8ce3b915` (schematic V2.1), `PCB1.pcbdoc` sha256[:12] `1248ff5ffc24` (V2.1 board, 58 × 40 mm) |
+| Last updated | 2026-11-26, second pass (V2.1 board: full sweep in §8; see also §1.1, §3.3, §4.3, §6.2, §7.1, §8.1, §10.3) |
 
 Datasheet summaries referenced below live in [`../docs/`](../docs/).
 
-**The PCB has not been redone for schematic V2.1 yet.** V2.1 has 45 components and 19 nets;
-the board file still has V2.0's 42 and 18. Everything below about copper, placement,
-clearances or fabrication (§1, §2, §3.3, §4.3, §7.1, §8) describes the V2.0 board
-`8a2e19924876`, which is the board in the field. Check those again when the board is redone.
-The schematic items were reviewed on V2.1.
+**The board was redone for schematic V2.1 on 2026-11-26** (`5f6ea5a80409`): 46 components,
+19 nets, 58 × 40 mm where V2.0 was 40 × 40 mm. The cell now sits on the board along the bottom
+edge (§10). Four blocks moved without being re-laid out, so what was settled inside each one
+on V2.0 still holds:
+
+| Block | Moved by (x, y) mm |
+|---|---|
+| Boost: U1, L1, C1, C3, C10–C14, R1, R2 | +0.778, +9.224 |
+| Module and switch: U2, U5, C6, C7, J4 | +15.338, +0.022 |
+| MCU: U4, C2, C4, C5 | +16.889, −0.255 |
+| Sensor tab: U3, C9, and the notch | +17.499, 0 |
+
+Coordinates below are for the V2.1 board unless a line names `8a2e19924876`, which is the
+V2.0 board in the field.
+
+Since the 2026-11-24 review the schematic changed in two places only: `TP_vBatt` is now
+called `batt`, and a new test point `batt_filt` sits on the PA6 node (§6.5).
+
+**Second pass, same day: `f78c8ce3b915` / `1248ff5ffc24`.** Four things changed after the
+first sweep, and the whole sweep was run again:
+
+- C17 (10 µF) was added at the load switch's input (§4.3). The board has 47 components.
+- The two buttons are now surface-mount (`reset`, `wifi`; §6.2, §8.1).
+- The top ground pour no longer runs under the + contact, and the silkscreen carries `+`
+  and `-` marks (§10.3).
+- R6 moved to the other side of the `wifi` button (§5.1). C8, the `program` header, the
+  `batt` and `batt_filt` test points and one mounting hole moved by 1 mm or less.
+
+A number quoted below for `5f6ea5a80409` was measured again on `1248ff5ffc24` and is the
+same, unless the line gives a new one.
+
+`1248ff5ffc24` is the board as ordered. The sweep was first run on a copy that differed in
+one ground via, which then moved from (27.043, 19.453) to (25.099, 18.666), next to C17's
+ground pad. Every other piece of copper is identical, and connectivity, clearances, edges,
+holes and the keep-out were run again after the move. U2 also gained a 3D model, which is
+only for the render and is not the exact part.
 
 ---
 
@@ -36,8 +67,8 @@ region is reported as unrouted. On this board that produces four bogus flags:
 ```
 - net $1N30: pads sit on 3 separate copper islands -- 2 connection(s) still unrouted
 - net $1N61: 3 pads but no copper -- unrouted
-- net +3V3:  pads sit on 10 separate copper islands -- 9 connection(s) still unrouted
-- net adc_batt: pads sit on 5 separate copper islands -- 4 connection(s) still unrouted
+- net +3V3:  pads sit on 8 separate copper islands -- 7 connection(s) still unrouted
+- net adc_batt: pads sit on 4 separate copper islands -- 3 connection(s) still unrouted
 ```
 
 All four are routed with net-assigned `Region` fills:
@@ -46,20 +77,30 @@ All four are routed with net-assigned `Region` fills:
 |---|---|---|
 | TOP | `$1N61` (SW node) | L1.2, U1.6, U1.7 |
 | TOP | `ADC_BATT` | L1.1, C1.2, C11.2, C12.2 |
-| TOP | `+3V3` | U1.3, U1.4, C3.2, C13.2, C14.2, C10.2, R2.2, U5.1 |
+| TOP | `+3V3` | U1.3, U1.4, C3.2, C13.2, C14.2, C10.2, R2.2 (no longer U5.1, see §4.3) |
 | TOP | `$1N30` | U2.8, C6.2, C7.2 |
 | TOP | `$1N30` | U5.6 |
 
 Re-running connectivity with fills folded into the island graph (tracks + vias + pads +
 fills, width-aware contact) gives **one island per net, 0 airwires**. There are no copper
-arcs, so nothing else is being missed. Re-verified on revision `8a2e19924876`: all 18 nets,
-0 airwires, and the same four nets still produce the same four bogus flags.
+arcs, so nothing else is being missed. Re-verified on `5f6ea5a80409`: all 19 nets, 0
+airwires, 0 overlaps between different nets, and the same four nets still produce the four
+bogus flags. The same on `1248ff5ffc24`.
 
-Fold the two solid **pours** in as copper as well, not just the `Region` fills. Pours are
-likewise exported as outlines only, so without them `power_GNDREF` fragments into 23
-islands — all false. In particular `C9.1` reaches GND through a top stub to a via at
-(37.790, 33.048) and then the bottom layer; it is *not* pour-fed, because the sensor tab is
-outside both pour outlines (§3.3).
+Fold the two solid **pours** in as copper as well, not just the `Region` fills. Without them
+`power_GNDREF` fragments into many islands, all false.
+
+**Correction (2026-11-26): the file does hold the poured copper.** Earlier revisions of this
+note said pours are exported as outlines only. The `Polygon` records are the outlines, but
+each piece of copper the pour actually produced is also there, as a `Region` record with
+`POLYGON=<index of the Polygon record>`. Its vertices are `MVX<i>`/`MVY<i>` and its holes are
+`H<h>VX<i>`/`H<h>VY<i>`, in units of 1/10000 mil. The V2.0 file has them too. On
+`1248ff5ffc24` the top pour is 10 pieces and the bottom pour is 1 (8 and 1 on
+`5f6ea5a80409`), and every piece is tied to ground by at least one via. The export script
+still reads only the outlines.
+
+`C9.1` reaches GND through a top stub to a via at (55.291, 33.048) and then the bottom
+layer; it is *not* pour-fed, because the sensor tab is outside both pours (§3.3).
 
 The failure mode is asymmetric: the script exempts pour-carrying nets from the island
 check, so it can only ever produce *false airwires*, never a false "routed". Treat its
@@ -75,7 +116,8 @@ cp P1.schdoc /tmp/x/temp_sensor.schdoc && cp PCB1.pcbdoc /tmp/x/temp_sensor.pcbd
 python eda_review_export.py /tmp/x
 ```
 
-Result for this revision: **18 of 18 schematic nets have an identical pad set on the PCB.**
+Result for `f78c8ce3b915` against `1248ff5ffc24`: **19 of 19 schematic nets have an identical
+pad set on the PCB.**
 The only component delta is `U3: no pad for pin 9`, which is intentional — see §3.2.
 
 ### 1.3 The `## DESIGN RULES` section is NOT EasyEDA's live rule set — don't check against it
@@ -121,20 +163,18 @@ wrong.
 
 `ruleState: "DEFAULT"` means clearance was never customised — it is EasyEDA's stock 6 mil.
 
-**Settled consequence:** a full pairwise clearance sweep of revision `8a2e19924876`
-(tracks, vias, pads and net-assigned fills; pours excluded because EasyEDA re-pours them with
-clearance) finds **0 violations of the 6 mil rule**. The three tightest pairs are:
+**Settled consequence:** a full pairwise clearance sweep of `1248ff5ffc24` (tracks, vias,
+pads, net-assigned fills and the poured copper) finds **0 violations of the 6 mil rule**. The
+three tightest pairs are:
 
 | Gap | Pair | Layer |
 |---|---|---|
-| **6.21 mil** | `U4.11` pad (`$1N80`, PA5) ↔ `adc_batt` track | TOP |
-| 7.50 mil | `U1.2` pad (`$1N51`, FB) ↔ `+3V3` fill | TOP |
-| 7.88 mil | `U1.5` pad (`adc_batt`, EN) ↔ `$1N61` fill | TOP |
+| **7.23 mil** | `U5.1` pad (`+3V3`) ↔ GND track | TOP |
+| 7.48 mil | `U5.2` pad (GND) ↔ `+3V3` track | TOP |
+| 7.53 mil | `U1.2` pad (`$1N51`, FB) ↔ `+3V3` fill | TOP |
 
-The 6.25 mil `+3V3`/via spot named in earlier revisions of this note is no longer the
-minimum — R3/R5 moved and the spacing opened up. 6.21 mil **passes** and is comfortable for
-any fab (JLCPCB standard is 5 mil at 1 oz). Not a defect — just the spot with the least
-margin.
+The 6.21 mil spot at `U4.11` on the V2.0 board is gone. The poured copper keeps 10 mil
+(0.254 mm) from pads of other nets.
 
 ---
 
@@ -142,8 +182,8 @@ margin.
 
 ### 2.1 Duplicate case-variant net objects in the PCB — not an issue, DRC is clean
 
-The PCB net table holds 24 nets where the schematic has 18. Six exist twice, differing
-only in case:
+The PCB net table holds 25 nets where the schematic has 19 (24 and 18 on the V2.0 board).
+Six exist twice, differing only in case:
 
 `+3v3`/`+3V3` · `adc_batt`/`ADC_BATT` · `power_GNDREF`/`POWER_GNDREF` ·
 `uC_reset`/`UC_RESET` · `Wifi_Tx`/`WIFI_TX` · `Wifi_Rx`/`WIFI_RX`
@@ -179,10 +219,11 @@ net, reassign the net **from the dropdown** in Properties, then re-run the updat
 empty net object is dropped. Typing a name that differs only in case is what creates a second
 net object in the first place.
 
-### 2.2 `N copper primitives had no net in the file` (52 in `8a2e19924876`, was 36, was 40)
+### 2.2 `N copper primitives had no net in the file` (40 in `1248ff5ffc24`, was 54, 52, 36, 40)
 
 Exporter note, not a design problem — it recovers the net from what the copper physically
-touches. Related to the fill-region handling in §1.1.
+touches. Related to the fill-region handling in §1.1. On `1248ff5ffc24` all 40 are tracks,
+and every one touches copper that has a net.
 
 ---
 
@@ -208,15 +249,12 @@ which is this design's job. Intentional.
 
 Verified geometrically against the pour outlines:
 
-- Board outline has a routing notch at x 29.0–34.0, y **30.196**–40.0, putting U3 on a
-  peninsula fed by a ~6 mm neck. **The notch was deepened from y 30.858 to y 30.196 in
-  revision `8a2e19924876`; both pour outlines were moved with it**, so the relationship below
-  still holds — but any note quoting 30.858 is stale.
-- **Both the top and bottom GND pours are excluded from the sensor tab.** This one *is*
-  provable from the file: both pour outlines step in to `y ≤ 30.196` for `x > 28.999`, so
-  the whole tab is outside them. Re-verified point-in-polygon on `8a2e19924876`: U3.1–U3.8
-  and C9.1/C9.2 are all outside both pour outlines. Confirmed again by the fact that U3.2/7/8 and C9.1 are the
-  only GND pads not enclosed by a pour outline (§1.1). Matches datasheet §7.2 rule 2
+- Board outline has a routing notch at x 46.041–51.092, y **30.195**–40.0, putting U3 on a
+  peninsula x 51.092–58.0 fed by a 6.9 mm neck. The tab and notch moved with the sensor by
+  +17.499 mm in x on the V2.1 board; the y values are V2.0's.
+- **Both the top and bottom GND pours are excluded from the sensor tab.** Both pour outlines
+  step in to `y ≤ 30.195` for `x > 46.5`, and on `5f6ea5a80409` the poured copper itself
+  (§1.1) has **0 mm²** inside the tab on either layer. Matches datasheet §7.2 rule 2
   ("eliminate copper layers below the device") and rule 3 (slots/cutout).
 - The tab is fed by discrete traces, not by plane copper.
 - C9 is the only component adjacent to U3, per §7.2 rule 1 ("ideally the only onboard
@@ -225,16 +263,17 @@ Verified geometrically against the pour outlines:
 **Correction (2026-09-05):** an earlier revision of this note claimed the tab is fed by
 "four discrete traces only (SDA, SCL, +3V3, GND)". That undercounts.
 
-**Re-measured on `8a2e19924876` (2026-09-20).** Copper crossing y = 30.196 mm, x 34–40:
+**Re-measured on `5f6ea5a80409` (2026-11-26): the same six traces as on `8a2e19924876`,
+17.499 mm further right.** Copper crossing y = 30.195 mm, x 51–58:
 
 | Layer | Net | Width | Crosses at x |
 |---|---|---|---|
-| TOP | SDA | 0.201 mm | 34.783 |
-| TOP | SCL | 0.201 mm | 35.750 |
-| TOP | +3V3 | 0.399 mm | 38.504 |
-| BOTTOM | GND | 0.320 mm | 34.783 |
-| BOTTOM | GND | 0.450 mm | 37.790 |
-| BOTTOM | GND | 0.500 mm | 38.910 |
+| TOP | SDA | 0.200 mm | 52.282 |
+| TOP | SCL | 0.200 mm | 53.251 |
+| TOP | +3V3 | 0.400 mm | 56.005 |
+| BOTTOM | GND | 0.320 mm | 52.282 |
+| BOTTOM | GND | 0.450 mm | 55.291 |
+| BOTTOM | GND | 0.500 mm | 56.411 |
 
 Total **2.070 mm** of copper through the neck (TOP 0.800 + BOTTOM 1.270), down from ~2.3 mm.
 Copper still runs under the package body: **0.944 mm on BOTTOM** (two GND segments, 0.320 mm
@@ -279,8 +318,10 @@ BOM (§6.4). No reason to revisit.
 
 ### 4.2 Capacitor selection is in range
 
-- **C_OUT:** C13 + C14 (47 µF) + C3 + C5 (10 µF) = 114 µF nominal. Recommended window is
-  10–200 µF effective for I_OUT > 0.3 A; comfortably inside after DC-bias derating.
+- **C_OUT:** C13 + C14 (47 µF) + C3 + C5 + C17 (10 µF) = 124 µF nominal. Recommended window
+  is 10–200 µF effective for I_OUT > 0.3 A; comfortably inside after DC-bias derating. C17
+  was added on 2026-11-26 for the load switch (§4.3); the 5 kHz feedforward case of §4.1
+  still applies.
 - **C_IN:** C11 + C12 (47 µF) + C1 + C16 (10 µF) on `adc_batt`, 114 µF nominal.
   Recommendation is 10 µF minimum. **Changed in V2.1:** C16 was added to sit at U1.8 (§4.3),
   and C15 (100 nF) left this net for the battery-sense filter (§6.5).
@@ -289,21 +330,31 @@ BOM (§6.4). No reason to revisit.
 
 ### 4.3 Power-path copper is adequate — the thin traces are not the current path
 
-- SC1.1 → L1.1 is **0.899 mm** (~2.3 A at 1 oz, 10 °C rise) feeding the `ADC_BATT` fill.
-  Worst-case inductor current is ~1.2 A DC at V_IN 1.2 V with a Wi-Fi TX burst.
+- BT1.1 → L1.1 is 5.8 mm of **1.5 mm** track into the `ADC_BATT` fill, about 2 mΩ.
+  Worst-case inductor current is ~1.2 A DC at V_IN 1.2 V with a Wi-Fi TX burst. The return
+  from BT2 is pour all the way: both BT2 pads sit solid in the top pour, with no thermal
+  relief.
 - SW and VOUT are **fill regions**, not traces.
-- Wi-Fi rail (`$1N30`) is 0.6–0.8 mm.
-- The 0.254 mm tracks on `adc_batt` are the PA6 battery-sense path and the feed to **U1.8**.
+- `+3V3` from the boost to the load switch (U5.1) is **21.5 mm of 0.5 mm track**, about
+  22 mΩ. On V2.0, U5.1 sat on the VOUT fill. At the module's 0.4 A peaks that is under 10 mV,
+  next to about 90 mΩ in the switch itself.
+- **C17 (10 µF 0402, the same part as C1) sits at the switch's input** since
+  `1248ff5ffc24`: C17.2 is 1.52 mm from U5.1 (pad centres) on a 0.5 mm stub off that track,
+  and C17.1 goes straight into the top pour, with a ground via 0.96 mm away. The datasheet
+  asks for an input capacitor close to VIN; before C17 the nearest one was 14 mm away.
+- Wi-Fi rail (`$1N30`), U5.6 → U2.8, is 6.0 mm of 0.6 mm track plus two fills.
+- The 0.254 mm track on `adc_batt` is the feed to R7 and the `batt` test point. U1.8 is fed
+  through 0.45 mm.
   **VIN (pin 8) is the IC supply pin, not the power path** — the inductor carries the load
-  current. 0.254 mm there is fine.
+  current.
 - Output loop: C3 (10 µF 0402) sits **1.27 mm** from U1's VOUT pads, so the high-di/dt loop
   is short. The 1206 bulk caps sitting further out is not a problem.
 
-Only open nit: U1.8 reaches the bulk caps through ~5 mm of 0.254 mm trace with no local
-ceramic. A 0.1 µF at VIN/PGND would match datasheet §9.4, but nothing depends on it.
-**Schematic V2.1 adds C16 (10 µF 0402, the same part as C1) for this.** It only closes the
-nit if the new board places it right at U1.8 and ground. `SC1` in the first bullet is the
-V2.0 battery connector; V2.1 replaces it with BT1/BT2 (§10).
+The V2.0 board's one open nit here is closed. There, U1.8 reached the bulk caps through
+~5 mm of 0.254 mm trace with no local ceramic. **V2.1 adds C16 (10 µF 0402, the same part
+as C1), and the board places it at the pin:** C16.2 is 1.30 mm from U1.8 (pad centres),
+joined by 1.1 mm of 0.45 mm track, and C16.1 returns to U1's ground pad through the top
+pour.
 
 ---
 
@@ -313,7 +364,8 @@ V2.0 battery connector; V2.1 replaces it with BT1/BT2 (§10).
 
 **Superseded 2026-09-20.** Earlier revisions of this note said "do not add a pull-down
 resistor". **R6 (10 kΩ, 0603, C98220) was added on `Wifi_On` in `fa324c6c4f47`** and is
-present on the board at (9.180, 20.094). Leave it.
+present on the V2.1 board at (35.656, 19.890), on the `Wifi_On` track between U5 and U4
+(it was at (23.977, 19.788), next to U5, until C17 took that place). Leave it.
 
 The original reasoning still stands — the TPS22919 has an internal **smart pull-down** on the
 ON pin that holds it low while the driver is high-impedance, and STM32 I/Os are analog inputs
@@ -401,6 +453,11 @@ USART2 remains available on the same pins as a fallback if LPUART1 ever proves a
   — 0.215 mm to C8, 0.503 mm to the U4 pin-1 pad, both well over the 6 mil rule.
 - **Wifi button on PA7:** switch to GND relying on the internal pull-up (25–65 kΩ). Adequate;
   debounce is a firmware concern.
+- **Both buttons are CAX-TS3425UA-3x4x3.7-260LB (LCSC C55072384) since `f78c8ce3b915`**,
+  a 4-pin surface-mount tactile switch. Its drawing ties pins 1–2 together and pins 3–4
+  together, with the contact between the two pairs. `reset` uses pins 2 (NRST) and 4
+  (ground); `wifi` uses pins 1 (PA7) and 3 (ground). Each takes one pin from each pair, so
+  both are wired correctly. The other two pins of each switch have no net on purpose (§9).
 
 ### 6.3 VDDA and VDD share the +3v3 rail
 
@@ -418,9 +475,14 @@ different part — one reel now covers four placements.
 
 ### 6.5 Battery sense filter: R7 10 kΩ + C15 100 nF into PA6 (V2.1)
 
-`adc_batt` → R7 → PA6, with C15 from PA6 to ground. U1's EN and VIN and `TP_vBatt` stay on
-the unfiltered net, so a scope on `TP_vBatt` shows the raw cell voltage and the ADC does not.
-Time constant 1 ms (corner 159 Hz).
+`adc_batt` → R7 → PA6, with C15 from PA6 to ground. U1's EN and VIN and the `batt` test
+point (called `TP_vBatt` until `d6b094fbf620`) stay on the unfiltered net, so a scope on
+`batt` shows the raw cell voltage and the ADC does not. Time constant 1 ms (corner 159 Hz).
+
+A second test point, `batt_filt`, sits on the PA6 node. It shows what the ADC sees. Whatever
+is connected to it loads the 10 kΩ source: a 1 MΩ probe pulls the reading down by 1 % (about
+13 mV), a 10 MΩ one by 0.1 %. Don't leave anything on it during a run whose battery numbers
+matter.
 
 **The 10 kΩ source is not a problem for the ADC — don't flag it.** C15 sits at the pin, and
 it is about 12,000 times the ADC's sampling capacitor (about 8 pF):
@@ -430,7 +492,10 @@ it is about 12,000 times the ADC's sampling capacitor (about 8 pF):
   current through R7 is at most ~0.24 µA, which is ~2.4 mV.
 - PA6 leakage of ±50 nA across R7 is 0.5 mV.
 
-C15 has to be placed at U4.12 on the new board for this to hold.
+The V2.1 board places C15 at the pin: C15.2 is 2.40 mm from U4.12 (pad centres), joined by
+1.6 mm of 0.254 mm track. R7 sits at the battery end, 24 mm of track away, with two vias and
+a 1.8 mm hop on the bottom. That is the right way round. The long track is on the capacitor's
+side of R7, so what it picks up is shunted by C15.
 
 R7 also limits the current into PA6's protection diodes when a cell is in and VDD is not up,
 or the cell is reversed (about 0.13 mA).
@@ -446,7 +511,7 @@ or the cell is reversed (about 0.13 mA).
   - Dips much shorter than 1 ms are averaged. Estimates: the bursts to 0.8 V on every other
     sample pair read about 1.0 V, and a 1 ms dip to 0.40 V from 1.34 V reads about 0.75 V.
   - DP 101 from a V2.1 board does not compare with DP 101 from a V2.0 board, or with a scope
-    minimum on `TP_vBatt`.
+    minimum on `batt`.
 - **Field data behind "still enough"** (cloud logs to 2026-11-24, V2.0 boards, no filter):
   - On the poor holders of 2026-11-06/07, the raw minimum read mostly 380–410 mV while
     DP 103 read mostly 570–1050 mV, on four boards.
@@ -458,11 +523,16 @@ or the cell is reversed (about 0.13 mA).
 
 ## 7. Wi-Fi module — T3-3S (U2)
 
-### 7.1 Antenna keep-out — no tracks, vias or pads; the pour must be confirmed in EasyEDA
+### 7.1 Antenna keep-out — no copper of any kind, pours included
 
-The keep-out `Region` is declared at x 10.351–18.351, y 28.397–40.396 (8.00 × 12.00 mm) and
-belongs to the U2 footprint, so it moves with the module. Re-verified on `8a2e19924876`:
-**no track, via, pad or net-assigned fill intersects it — 0 hits.** That much is settled.
+The keep-out `Region` is declared at x 25.689–33.689, y 28.418–40.418 (8.00 × 12.00 mm) and
+belongs to the U2 footprint, so it moves with the module. Re-verified on `5f6ea5a80409`:
+**no track, via, pad or net-assigned fill intersects it — 0 hits.** The poured copper (§1.1)
+has **0 mm²** inside it on both layers; each pour stops at the keep-out's edge. The nearest
+other copper is a GND via 0.57 mm away.
+
+The paragraph below is history. It was written before the poured copper was found in the
+file.
 
 **Correction (2026-09-05):** an earlier revision of this note claimed the tests also showed
 "no copper on either the top or bottom pour". That claim was unsound — both pour *outlines*
@@ -508,32 +578,37 @@ pin 8 = PA2 = TX sits on `Wifi_Tx` with U2.15/RX0, and pin 9 = PA3 = RX sits on 
 with U2.16/TX0. PA2 is TX and PA3 is RX on **both** USART2 (AF4) and LPUART1 (AF6), so the
 crossover check is unaffected by which peripheral the firmware picks (§6.1).
 
-`P1.sch.txt` was regenerated on 2026-11-24 from schematic V2.1 (`e2f1a04f0d32`) and shows the
+`P1.sch.txt` was regenerated on 2026-11-26 from schematic V2.1 (`f78c8ce3b915`) and shows the
 correct wiring. Its header carries the sha of the `.schdoc` it came from; if that no longer
 matches the `.schdoc`, regenerate it before reading it. A stale copy once showed the old
 straight-through wiring.
 
 ---
 
-## 8. Fabrication / DFM — swept clean on `8a2e19924876` (2026-09-20)
+## 8. Fabrication / DFM — swept clean on `1248ff5ffc24` (2026-11-26)
 
-A full geometric sweep was run for the 10-off PCBA order. All of this **passed** and does not
-need re-running unless the board changes:
+The sweep of 2026-09-20 (V2.0 board, `8a2e19924876`) was run again on the V2.1 board, this
+time with the poured copper included (§1.1): first on `5f6ea5a80409`, then on
+`1248ff5ffc24`, which the table shows. All of this **passed** and does not need re-running
+unless the board changes:
 
 | Check | Rule | Result |
 |---|---|---|
-| Copper-to-copper clearance | 6 mil (§1.3) | **0 violations**; tightest 6.21 mil |
-| Copper-to-board-edge | 10 mil | **0 violations** |
-| Hole-to-copper (other nets) | 11.8 mil | **0 violations** |
-| Connectivity, fills+pours folded in | — | **0 airwires**, 18/18 nets one island |
-| Schematic ↔ PCB pad sets | — | **18/18 identical**; only delta `U3` pin 9 (§3.2) |
-| Silkscreen on solderable copper | — | **none** (791 silk segments vs 130 pads) |
-| Designators on silkscreen | — | **all 42 present** |
-| Pin-1 marker on THT connectors | — | present in copper (square pad) on J4, J5, SC1, Reset, Wifi, program |
-| Via annular ring | 0.13 mm | 97 vias, 0.305 mm drill / 0.610 mm pad → **0.152 mm** |
-| THT annular ring | 0.13 mm | **0.300–0.450 mm** |
-| Narrowest track | fab min | **0.201 mm** (SDA/SCL) |
-| Via tenting | — | all 97 tented (mask expansion −1000 mil) |
+| Copper-to-copper clearance | 6 mil (§1.3) | **0 violations**; tightest 7.23 mil |
+| Copper-to-board-edge | 10 mil | **0 violations**; pours 0.264 mm, everything else ≥ 0.49 mm |
+| Plated hole to copper of other nets | 11.8 mil | **0 violations**; tightest 0.362 mm |
+| Mounting holes (3 × 2.4 mm, unplated) to copper | — | 0.254 mm to the GND pours; no signal copper within 2.5 mm of a hole centre |
+| Connectivity, fills+pours folded in | — | **0 airwires**, 19/19 nets one island, 0 shorts |
+| Schematic ↔ PCB pad sets | — | **19/19 identical**; only delta `U3` pin 9 (§3.2) |
+| Silkscreen lines on solderable copper | — | **none** |
+| Designators on silkscreen | — | all 47 present; `U2`'s lies on the module overhang, off the board |
+| Cell polarity on silkscreen | — | `+` by BT1 and `-` by BT2, 3 mm tall, outside the cell's outline (§10.3) |
+| Pin-1 marker on THT connectors | — | present in copper (square pad) on J4, J5, program |
+| Header labels against nets | — | J4 `3v3`/`gnd`/`EN`, J5 `gnd`/`tx`/`rx`, program `gnd`/`dio`/`clk`/`rst` all sit beside the right pin |
+| Via annular ring | 0.13 mm | 104 vias, 0.305 mm drill / 0.610 mm pad → **0.152 mm** |
+| THT annular ring | 0.13 mm | **0.300–0.350 mm** |
+| Narrowest track | fab min | **0.200 mm** (SDA/SCL) |
+| Via tenting | — | all 104 tented (mask expansion −1000 mil) |
 | Stackup | — | 1 oz outer, 1.51 mm core → 1.6 mm finished |
 
 ### 8.1 Footprints were checked against the datasheets — they are right
@@ -543,7 +618,9 @@ need re-running unless the board changes:
 | U1 TPS61021A DSG0008A | 0.249 × 0.521 mm, 0.5 pitch, rows 1.9 mm; EP 1.600 × 0.899 | 0.25 × 0.55, 0.5 pitch, rows 1.9; thermal land 0.9 × 1.6 | **exact match**; EP tied to GND as the datasheet requires |
 | U3 HDC3020 DEF0008A | 0.701 × 0.249 mm, 0.5 pitch, rows 2.4 mm, no EP land | 0.6 × 0.25, span 2.3 mm | IPC-style land with outward fillets rather than TI's minimal span — **fine**, and the missing EP land is deliberate (§3.2) |
 | U4 STM32L010F4P6 TSSOP-20 | 0.363 × 1.742 mm, 0.65 pitch, rows 5.74 mm | body 6.5 × 4.4, lead span 6.4 | standard IPC land, **fine** |
+| BT1, BT2 MY-AA-03 | 3.96 × 5.10 and 3.96 × 2.33 mm, 11.61 mm between centres | drawing TER-161 | **exact match** (§10.2); paste opening = pad |
 | U5 TPS22919 SC-70-6 | 0.599 × 0.419 mm, 0.65 pitch, rows 1.9 mm | DCK | **fine** |
+| `reset`, `wifi` CAX-TS3425UA | 1.30 × 0.70 mm, centres 4.50 × 2.15 mm | lands 0.8 × 0.7 at 4.4 × 2.1; leads 4.7 ± 0.2 tip to tip, body 4.2 × 3.4 | land runs 0.55 mm past the lead tip and 0.5 mm under the body — **fine**; pin numbering matches the drawing (§6.2) |
 | U2 T3-3S | 2.2 × 1.1 mm pads, 2.0 mm pitch, rows 15.002 mm | body 16 ± 0.35 × 24 ± 0.35 mm | castellated land, 0.6 mm of pad outside the module edge for the fillet — **fine** (but see §8.2) |
 | L1 MWSA0518S | 2.499 × 1.900 mm, 4.1 mm apart | 5.2 × 5.4 body | **fine** |
 
@@ -553,8 +630,8 @@ silkscreen, when checking mechanical fit.
 
 ### 8.2 U2 overhangs the board edge by 7.00 mm — verified, flagged, not settled
 
-The T3-3S body (MECHANICAL7: x 6.350–22.352, y **22.997–46.995**) runs past the board's top
-edge at y = 40.000 by **exactly 7.00 mm**. All 16 pads are on the board (y 24.496–38.496), so
+The T3-3S body (MECHANICAL7 on `5f6ea5a80409`: x 21.689–37.689, y **23.018–47.018**) runs
+past the board's top edge at y = 40.000 by **7.02 mm**, as on the V2.0 board. All 16 pads are on the board (y 24.518–38.518), so
 this is electrically fine and looks deliberate — hanging the antenna end off the carrier board
 is the standard way to keep it away from ground copper, and Tuya asks for 15 mm of clearance
 to metal.
@@ -568,27 +645,25 @@ to metal.
 
 Tell the assembler about it explicitly when placing an order.
 
-### 8.3 Decoupling placement is good — with one known exception
+### 8.3 Decoupling placement is good
 
-Distance from each supply pin to its nearest bypass cap on the same net:
+Distance from each supply pin to its nearest bypass cap on the same net, pad centre to pad
+centre, on `1248ff5ffc24`:
 
 | Pin | Nearest cap | Distance |
 |---|---|---|
 | U4.16 VDD | C2 100 nF | 1.83 mm |
-| U4.5 VDDA | C4 100 nF | 1.70 mm |
-| U1.3/U1.4 VOUT | C3 10 µF | 1.27 mm |
+| U4.5 VDDA | C4 100 nF | 1.69 mm |
+| U1.3/U1.4 VOUT | C3 10 µF | 1.28 mm |
 | U3.5 VDD | C9 100 nF | 1.33 mm |
 | U2.8 VBAT | C7 100 nF | 2.24 mm |
-| **U1.8 VIN** | **C1 10 µF** | **5.39 mm** |
+| U1.8 VIN | C16 10 µF | 1.30 mm |
+| U4.12 PA6 (battery sense) | C15 100 nF | 2.40 mm |
+| U5.1 VIN (load switch) | C17 10 µF | 1.52 mm |
 
-The last row is the open nit already named in §4.3. C15 (100 nF, `adc_batt`) is **13.8 mm**
-away, sitting by the battery connector instead of at the boost. TPS61021A §9.4 wants a 100 nF
-at VIN/PGND. Nothing depends on it at this load, but moving C15 next to U1.8 is the single
-cheapest layout improvement left on this board.
-
-**Schematic V2.1 does this differently:** C16 (10 µF) is added for U1.8, and C15 becomes the
-battery-sense filter capacitor at PA6 (§6.5). On the new board, measure U1.8 → C16 and
-U4.12 → C15 in place of the last row.
+On the V2.0 board the U1.8 row was the one exception: C1 at 5.39 mm, with nothing closer.
+C16 closes it (§4.3). C17 was added on `1248ff5ffc24`; before it, U5.1 had no capacitor
+within 14 mm.
 
 ---
 
@@ -603,6 +678,8 @@ Do not flag these as missed connections:
 | U5 TPS22919 | NC (4) | No function. **QOD (5) is no longer on this list:** it must be tied to VOUT (§5.2) |
 | U2 T3-3S | 1, 2, 4, 5, 6, 7, 10, 11, 12, 13, 14 | Unused peripherals |
 | U4 STM32 | PC14, PC15, PA0, PA1, PB1 | No LSE crystal, no external HSE clock, spare I/O |
+| `reset` | 1, 3 | Pin 1 is the same contact as pin 2 inside the switch, pin 3 the same as pin 4 (§6.2) |
+| `wifi` | 2, 4 | Pin 2 is the same contact as pin 1, pin 4 the same as pin 3 |
 
 ---
 
@@ -630,23 +707,53 @@ not a duplicated pin or a shorted part.
 
 The part is surface-mount only. Nothing goes through the board.
 
-### 10.3 Placement, for the board layout
+### 10.3 The contacts are placed as the drawing asks (board `1248ff5ffc24`)
 
-This is a reading of the drawing's layout diagram and side view. **Confirm it against the
-drawing before fixing the board outline.**
+How the part sits, read from the drawing's side and front views at high zoom:
 
-- The small pad (2) sits under and behind the upright, at the end of the cell. The large pad
-  (1) lies under the cell.
-- The two contacts face each other, one turned 180°, with the large pads inward.
-- The drawing's `L` for AA is 48.30 mm, between the inner edges of the two small pads. That
-  puts the two footprint origins 40.65 mm apart. The copper spans 56.22 mm end to end.
-- The contact dimple is 9.75 ± 0.3 mm above the board. An AA is 14.5 mm across at most, so
-  the enclosure cradle has to hold the cell's axis at that height. That leaves about 2.5 mm
-  under the cell.
-- The steel foot runs between a contact's two pads. Keep top-layer copper and vias of other
-  nets out from under it.
-- The T3-3S wants 15 mm between its antenna and metal (§8.2). The cell is a steel can on the
-  component side, so keep it and the contacts that far from the antenna end.
+- The upright stands over the **small** pad (2). A tab 2.35 mm wide, cut from the base of the
+  upright, is what solders to that pad.
+- The foot runs from the upright towards the middle of the cell and ends in a tongue
+  5.08 mm wide and 4.30 mm long. The tongue solders to the **large** pad (1).
+- Between the two, the foot is stepped up by about 0.25 mm, one thickness of the steel. It
+  is 6.35 mm wide there and does not rest on the board.
+- The face of the dimple is level with the inner edge of the small pad, to about 0.1 mm. So
+  the drawing's `L` (48.30 mm for AA, between the inner edges of the two small pads) is the
+  free gap between the two dimples. An AA is 49.2–50.5 mm long, so each spring gives
+  0.4–1.1 mm.
+
+On the board:
+
+| | Board | Drawing |
+|---|---|---|
+| Small pads, inner edge to inner edge | 48.348 mm (x 4.699 and 53.047) | 48.30 mm |
+| Footprint origins | BT1 (8.524, 4.080) rot 0, BT2 (49.222, 4.080) rot 180, 40.698 mm apart | — |
+| Small pads outward, large pads under the cell | yes, both | yes |
+| Copper span | x 0.739–57.007, 0.74 mm inside each board edge | — |
+
+- BT1 is the + end (`adc_batt`), BT2 the − end (ground). The silkscreen says so since
+  `1248ff5ffc24`: a `+` at (0.52, 8.31) and a `-` at (55.29, 7.55), each 3 mm tall. Both are
+  beside the uprights, outside the cell's outline, so they stay readable with a cell in.
+- **No ground copper on the top layer under the + contact.** The top pour's outline now
+  leaves out the corner x < 17.65, y < 8.47, and the poured copper has 0 mm² under BT1. The
+  nearest top-layer ground is 1.34 mm from BT1.1 and 3.22 mm from BT1.2. The only top copper
+  there is BT1's own net. The bottom pour is unchanged under it. BT2 sits in the top pour,
+  which is its own net.
+- The cell's axis is at y = 4.08 mm, 9.75 ± 0.3 mm above the board. An AA is 14.5 mm across
+  at most, so in plan it covers y −3.17 to 11.33: **it overhangs the bottom edge of the board
+  by 3.2 mm**, and its underside is about 2.5 mm above the board on the axis.
+- Nothing under the cell is taller than an 0402. C5, C15 and the edge of L1 are under its
+  rim, where the cell is more than 5 mm above the board.
+- **One of the three mounting holes, at (29.000, 4.488), is under the cell**, 0.4 mm off its
+  axis. Whatever goes through it has to stay under the 2.5 mm.
+- The `program` header's nearest pin (ground) is 9.65 mm from the cell's axis. A 2.54 mm
+  connector housing on it clears a 14.5 mm cell by about 1.1 mm (0.3 mm before the header
+  moved on `1248ff5ffc24`).
+- The `wifi` button is 3.7 mm tall and its body starts 2.8 mm from the cell's outline. The
+  `reset` button is 14 mm from it.
+- The cell is 17 mm or more from the antenna keep-out, and more from the antenna itself on
+  the overhang. The T3-3S wants 15 mm to metal (§8.2).
+- Nothing holds the cell sideways except the two dimples. The enclosure cradle does that.
 
 ### 10.4 No reverse-polarity protection — known and decided, not a missed part
 
@@ -655,7 +762,7 @@ and the body diode of U1's low-side switch, limited only by the cell. R7 protect
 (§6.5), but U1 would not survive.
 
 The plan since 2026-11-22 is that the enclosure keys the + end and no part is added to the
-board. The proposal was a collar with a hole about 6 mm across in front of the + contact.
+board. The silkscreen marks the polarity for a bare board (§10.3). The proposal was a collar with a hole about 6 mm across in front of the + contact.
 A series FET would work against the design: path resistance is what limits it (the boost
 collapses at 2·√(P·R)), and one cell gives a FET little gate drive.
 

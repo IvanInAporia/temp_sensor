@@ -1,6 +1,6 @@
 # SCHEMATIC REVIEW EXPORT
 source: P1.schdoc
-sha256-12: e2f1a04f0d32
+sha256-12: f78c8ce3b915
 exporter: eda_review_export.py v1.1
 content: connectivity + component attributes only; symbol placement, wire routing, colours and fonts are intentionally omitted
 sheet.@Board Name: Board1
@@ -24,11 +24,15 @@ sheet.Version: V2.1
 sheet.Width: 1397.6377952755906
 sheet.X Region Count: 6
 sheet.Y Region Count: 4
-summary: 45 components, 135 pins, 19 nets, 19 unconnected pins
+summary: 47 components, 142 pins, 19 nets, 23 unconnected pins
 pin token: REF.PAD[=PINNAME][:TYPE]; TYPE omitted when Passive (EasyEDA exports all pins as Passive, so pin direction is unavailable)
 
 ## COMPONENTS
 # REF  val=  fp=  dev=  [mpn/lcsc/mfr]   then attributes, then description
+batt  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
+    desc: Test Point 测试点
+batt_filt  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
+    desc: Test Point 测试点
 BT1  val=MY-AA-03  fp=BAT-SMD_MY-AA-03  pins=2  mfr=MYOUNG(美阳)  mpn=MY-AA-03  lcsc=C19184098
     Applicable battery specifications=No. 5; Contact coating=Nickel plated;
     Contact material=Manganese steel;
@@ -102,6 +106,10 @@ C16  val=10uF  fp=C0402  dev=FCC0402X106M100AT  pins=2  mfr=FOJAN(富捷)  mpn=F
     LCSC Part Name=10uF ±20% 10V; Operating Temperature=-55℃~+85℃; Temperature Coefficient=X5R;
     Tolerance=±20%; Voltage Rating=10V;
     desc: Capacitance:10uF Tolerance:±20% Tolerance:±20% Voltage Rating:10V Temperature Coefficient:X5R Operating Temperature:-55℃~+85℃ Operating Temperature:-55℃~+85℃
+C17  val=10uF  fp=C0402  dev=FCC0402X106M100AT  pins=2  mfr=FOJAN(富捷)  mpn=FCC0402X106M100AT  lcsc=C7467116
+    LCSC Part Name=10uF ±20% 10V; Operating Temperature=-55℃~+85℃; Temperature Coefficient=X5R;
+    Tolerance=±20%; Voltage Rating=10V;
+    desc: Capacitance:10uF Tolerance:±20% Tolerance:±20% Voltage Rating:10V Temperature Coefficient:X5R Operating Temperature:-55℃~+85℃ Operating Temperature:-55℃~+85℃
 gnd  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 J4  val=CB3S1  fp=Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical  dev=Connector_Generic_Conn_01x03  pins=3
@@ -149,8 +157,8 @@ R7  val=10kΩ  fp=R0402  dev=0402WGF1002TCE  pins=2  mfr=UNI-ROYAL(厚声)  mpn=
     Temperature Coefficient=±100ppm/℃; Tolerance=±1%; Type=Thick Film Resistor;
     Voltage-Supply(Max)=50V;
     desc: Type:Thick Film Resistor Resistance:10kΩ Tolerance:±1% Tolerance:±1% Power(Watts):62.5mW Voltage-Supply(Max):50V Temperature Coefficient:±100ppm/℃ Temperatur...
-Reset  val=Reset  fp=water_tank:SW_PUSH  dev=Switch_SW_Push  pins=2
-    desc: Push button switch, generic, two pins
+reset  val=CAX-TS3425UA-3x4x3.7-260LB  fp=SW-SMD_4P-L4.2-W3.3-P2.15-LS5.1  pins=4  mfr=CAX(创都)  mpn=CAX-TS3425UA-3x4x3.7-260LB  lcsc=C55072384
+    LCSC Part Name=CAX-TS3425UA-3x4x3.7-260LB;
 scl  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 sda  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
@@ -162,8 +170,6 @@ TP_gnd  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
 TP_PA5  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 TP_uC_V  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
-    desc: Test Point 测试点
-TP_vBatt  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
 TP_wifiV  fp=HDR-TH_1P-P2.54-V-F  dev=Test-Point  pins=1
     desc: Test Point 测试点
@@ -196,22 +202,22 @@ U5  val=TPS22919QDCKRQ1  fp=SC-70-6_L2.0-W1.3-P0.65-LS2.1-BR  pins=6  mfr=TI(德
     Operating Temperature	-=-40℃~+125℃; RDS(on)=89mΩ; Type=Load Switch;
     Voltage - Supply=1.6V~5.5V;
     desc: Type:Load Switch Number of Channels:1 Control Input Logic:Active High Maximum Continuous Current:1.5A Voltage - Supply:1.6V~5.5V Voltage - Supply:1.6V~5.5V R...
-Wifi  val=Wifi  fp=water_tank:SW_PUSH  dev=Switch_SW_Push  pins=2
-    desc: Push button switch, generic, two pins
+wifi  val=CAX-TS3425UA-3x4x3.7-260LB  fp=SW-SMD_4P-L4.2-W3.3-P2.15-LS5.1  pins=4  mfr=CAX(创都)  mpn=CAX-TS3425UA-3x4x3.7-260LB  lcsc=C55072384
+    LCSC Part Name=CAX-TS3425UA-3x4x3.7-260LB;
 
 ## NETS
 # name (pin count) then the pins on it
-+3v3 (20)
-    C2.2 C3.2 C4.2 C5.2 C9.2 C10.2 C13.2 C14.2 R2.2 R3.2 R5.2 TP_3v3.1 TP_uC_V.1 U1.3=VOUT
++3v3 (21)
+    C2.2 C3.2 C4.2 C5.2 C9.2 C10.2 C13.2 C14.2 C17.2 R2.2 R3.2 R5.2 TP_3v3.1 TP_uC_V.1 U1.3=VOUT
     U1.4=VOUT U3.5=VDD U3.6=RESET# U4.5=VDDA U4.16=VDD U5.1=IN
 adc_batt (11)
-    BT1.1 BT1.2 C1.2 C11.2 C12.2 C16.2 L1.1 R7.2 TP_vBatt.1 U1.5=EN U1.8=VIN
+    batt.1 BT1.1 BT1.2 C1.2 C11.2 C12.2 C16.2 L1.1 R7.2 U1.5=EN U1.8=VIN
+N$batt_filt.1 (4)   [auto-named, no net label in source]
+    batt_filt.1 C15.2 R7.1 U4.12=PA6
 N$C6.2 (7)   [auto-named, no net label in source]
     C6.2 C7.2 J4.1=Pin_1 TP_wifiV.1 U2.8=VBAT U5.5=QOD U5.6=VOUT
 N$C10.1 (4)   [auto-named, no net label in source]
     C10.1 R1.2 R2.1 U1.2=FB
-N$C15.2 (3)   [auto-named, no net label in source]
-    C15.2 R7.1 U4.12=PA6
 N$J4.3 (2)   [auto-named, no net label in source]
     J4.3=Pin_3 U2.3=CEN
 N$L1.2 (3)   [auto-named, no net label in source]
@@ -221,11 +227,11 @@ N$R4.2 (2)   [auto-named, no net label in source]
 N$TP_PA5.1 (2)   [auto-named, no net label in source]
     TP_PA5.1 U4.11=PA5
 N$U4.13 (2)   [auto-named, no net label in source]
-    U4.13=PA7 Wifi.2
-power_GNDREF (35)
+    U4.13=PA7 wifi.1
+power_GNDREF (36)
     BT2.1 BT2.2 C1.1 C2.1 C3.1 C4.1 C5.1 C6.1 C7.1 C8.1 C9.1 C11.1 C12.1 C13.1 C14.1 C15.1 C16.1
-    gnd.1 J4.2=Pin_2 J5.3=Pin_3 program.4 R1.1 R4.1 R6.1 Reset.1 TP_gnd.1 U1.1=AGND U1.9=EPAD
-    U2.9=GND U3.2=ADDR U3.7=ADDR1 U3.8=GND U4.15=VSS U5.2=GND Wifi.1
+    C17.1 gnd.1 J4.2=Pin_2 J5.3=Pin_3 program.4 R1.1 R4.1 R6.1 reset.4 TP_gnd.1 U1.1=AGND
+    U1.9=EPAD U2.9=GND U3.2=ADDR U3.7=ADDR1 U3.8=GND U4.15=VSS U5.2=GND wifi.3
 SCL (4)
     R3.1 scl.1 U3.4=SCL U4.17=PA9
 SDA (4)
@@ -235,7 +241,7 @@ SWCLK (2)
 SWDIO (2)
     program.3 U4.19=PA13
 uC_reset (4)
-    C8.2 program.1 Reset.2 U4.4=NRST
+    C8.2 program.1 reset.2 U4.4=NRST
 Wifi_On (3)
     R6.2 U4.10=PA4 U5.3=ON
 Wifi_Rx (3)
@@ -244,6 +250,10 @@ Wifi_Tx (3)
     J5.2=Pin_2 U2.15=RX0 U4.8=PA2
 
 ## PIN MAP  (same data as ## NETS, indexed by component)
+batt  Test-Point
+       1                  -> adc_batt
+batt_filt  Test-Point
+       1                  -> N$batt_filt.1
 BT1  MY-AA-03
        1                  -> adc_batt
        2                  -> adc_batt
@@ -294,10 +304,13 @@ C14  TCC1206X6S476M6R3HT
        2                  -> +3v3
 C15  FN15X104K160PNG
        1                  -> power_GNDREF
-       2                  -> N$C15.2
+       2                  -> N$batt_filt.1
 C16  FCC0402X106M100AT
        1                  -> power_GNDREF
        2                  -> adc_batt
+C17  FCC0402X106M100AT
+       1                  -> power_GNDREF
+       2                  -> +3v3
 gnd  Test-Point
        1                  -> power_GNDREF
 J4  Connector_Generic_Conn_01x03
@@ -335,11 +348,13 @@ R6  RC0603FR-0710KL
        1                  -> power_GNDREF
        2                  -> Wifi_On
 R7  0402WGF1002TCE
-       1                  -> N$C15.2
+       1                  -> N$batt_filt.1
        2                  -> adc_batt
-Reset  Switch_SW_Push
-       1                  -> power_GNDREF
+reset  CAX-TS3425UA-3x4x3.7-260LB
+       1                  -> (unconnected)
        2                  -> uC_reset
+       3                  -> (unconnected)
+       4                  -> power_GNDREF
 scl  Test-Point
        1                  -> SCL
 sda  Test-Point
@@ -352,8 +367,6 @@ TP_PA5  Test-Point
        1                  -> N$TP_PA5.1
 TP_uC_V  Test-Point
        1                  -> +3v3
-TP_vBatt  Test-Point
-       1                  -> adc_batt
 TP_wifiV  Test-Point
        1                  -> N$C6.2
 U1  TPS61021ADSGR
@@ -405,7 +418,7 @@ U4  STM32L010F4P6
        9 PA3              -> Wifi_Rx
       10 PA4              -> Wifi_On
       11 PA5              -> N$TP_PA5.1
-      12 PA6              -> N$C15.2
+      12 PA6              -> N$batt_filt.1
       13 PA7              -> N$U4.13
       14 PB1              -> (unconnected)
       15 VSS              -> power_GNDREF
@@ -421,14 +434,16 @@ U5  TPS22919QDCKRQ1
        4 NC               -> (unconnected)
        5 QOD              -> N$C6.2
        6 VOUT             -> N$C6.2
-Wifi  Switch_SW_Push
-       1                  -> power_GNDREF
-       2                  -> N$U4.13
+wifi  CAX-TS3425UA-3x4x3.7-260LB
+       1                  -> N$U4.13
+       2                  -> (unconnected)
+       3                  -> power_GNDREF
+       4                  -> (unconnected)
 
 ## UNCONNECTED PINS
-    U2.1=NC U2.2=ADC U2.4=P48 U2.5=P24 U2.6=P32 U2.7=P34 U2.10=P19 U2.11=TX1 U2.12=RX1 U2.13=P36
-    U2.14=P18 U3.3=ALERT U3.9=EP U4.2=PC14-OSC32_IN U4.3=PC15-OSC32_OUT U4.6=PA0-CK_IN U4.7=PA1
-    U4.14=PB1 U5.4=NC
+    reset.1 reset.3 U2.1=NC U2.2=ADC U2.4=P48 U2.5=P24 U2.6=P32 U2.7=P34 U2.10=P19 U2.11=TX1
+    U2.12=RX1 U2.13=P36 U2.14=P18 U3.3=ALERT U3.9=EP U4.2=PC14-OSC32_IN U4.3=PC15-OSC32_OUT
+    U4.6=PA0-CK_IN U4.7=PA1 U4.14=PB1 U5.4=NC wifi.2 wifi.4
 
 ## SHEET NOTES  (free text placed on the schematic)
     T3-3S
